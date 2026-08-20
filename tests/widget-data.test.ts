@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadCurrencyRate,
+  loadCurrencyRates,
   loadHotSearchFeed,
   loadWeatherForecast,
 } from "@/services/widgetData";
@@ -33,6 +34,33 @@ describe("widget remote data adapters", () => {
     const result = await loadWeatherForecast(31.23, 121.47, true);
     expect(result.temperature).toBe(28.4);
     expect(result.days[1]).toMatchObject({ code: 61, high: 29, low: 23 });
+    expect(result.temperatureUnit).toBe("°C");
+  });
+
+  it("supports normalized custom weather endpoints and imperial units", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => Response.json({
+      temperature: 77,
+      apparentTemperature: 79,
+      humidity: 50,
+      windSpeed: 12,
+      code: 1,
+      updatedAt: "2026-08-20T10:00:00Z",
+      days: [{ date: "2026-08-20", code: 1, high: 80, low: 68, precipitationProbability: 5 }],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await loadWeatherForecast(40.7, -74, true, {
+      provider: "custom",
+      customEndpoint: "https://weather.example.com/forecast",
+      units: "imperial",
+      forecastDays: 7,
+    });
+
+    expect(result).toMatchObject({ temperature: 77, temperatureUnit: "°F", windSpeedUnit: "mph" });
+    const requestedUrl = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(requestedUrl.searchParams.get("latitude")).toBe("40.7");
+    expect(requestedUrl.searchParams.get("forecast_days")).toBe("8");
+    expect(requestedUrl.searchParams.get("temperature_unit")).toBe("fahrenheit");
   });
 
   it("normalizes exchange rates without inventing a value", async () => {
@@ -48,6 +76,35 @@ describe("widget remote data adapters", () => {
       rate: 0.1394,
       date: "2026-08-03",
     });
+  });
+
+  it("converts one base amount against several custom-provider quotes", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      Response.json({ date: "2026-08-20", rates: { EUR: 0.85, JPY: 145 } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(loadCurrencyRates("USD", ["EUR", "JPY"], true, {
+      provider: "custom",
+      customEndpoint: "https://rates.example.com/latest",
+    })).resolves.toEqual([
+      { base: "USD", quote: "EUR", rate: 0.85, date: "2026-08-20" },
+      { base: "USD", quote: "JPY", rate: 145, date: "2026-08-20" },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get("symbols")).toBe("EUR,JPY");
+  });
+
+  it("returns at least a top ten instead of truncating every feed to eight", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      data: {
+        cards: [{
+          content: [{ content: Array.from({ length: 15 }, (_, index) => ({ word: `热点 ${index + 1}`, index: index + 1 })) }],
+        }],
+      },
+    })));
+
+    expect((await loadHotSearchFeed("baidu", true)).items).toHaveLength(10);
+    expect((await loadHotSearchFeed("baidu", true, 20)).items).toHaveLength(15);
   });
 
   it("parses public Baidu and Bilibili lists and surfaces remote failures", async () => {

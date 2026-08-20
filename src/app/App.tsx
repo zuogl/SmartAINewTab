@@ -118,8 +118,10 @@ import type {
   CategoryIcon,
   SearchMode,
   SearchResolution,
+  WidgetId,
   WorkspaceLayout,
 } from "@/domain/types";
+import { normalizeWidgetPreferences, WIDGET_DEFINITIONS } from "@/domain/widgets";
 import googleLogoUrl from "@/assets/google-g-logo.svg";
 import { LAYOUT_VERSION } from "@/domain/types";
 import {
@@ -151,6 +153,7 @@ import {
   type CommandPlanningProgress,
 } from "@/services/commandAi";
 import type { AppRuntime } from "@/services/runtime";
+import { WidgetProductSettings } from "./WidgetProductSettings";
 import {
   clearAiOrganizationState,
   loadAiOrganizationBackup,
@@ -404,6 +407,7 @@ export function App({ runtime }: AppProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSectionId>("tagging");
+  const [widgetSettingsId, setWidgetSettingsId] = useState<WidgetId>();
   const [bookmarkModal, setBookmarkModal] = useState<BookmarkModalState>();
   const [textModal, setTextModal] = useState<TextModalState>();
   const [categoryEditor, setCategoryEditor] = useState<CategoryEditorState>();
@@ -1959,6 +1963,20 @@ export function App({ runtime }: AppProps) {
     ) {
       permissionEndpoints.push(next.cloudApiBaseUrl);
     }
+    if (
+      next.widgets.weather.provider === "custom" &&
+      next.widgets.weather.customEndpoint &&
+      next.widgets.weather.customEndpoint !== settings.widgets.weather.customEndpoint
+    ) {
+      permissionEndpoints.push(next.widgets.weather.customEndpoint);
+    }
+    if (
+      next.widgets.currency.provider === "custom" &&
+      next.widgets.currency.customEndpoint &&
+      next.widgets.currency.customEndpoint !== settings.widgets.currency.customEndpoint
+    ) {
+      permissionEndpoints.push(next.widgets.currency.customEndpoint);
+    }
     let granted = true;
     if (permissionEndpoints.length > 0) {
       try {
@@ -1971,6 +1989,15 @@ export function App({ runtime }: AppProps) {
     await saveSettings(next);
     setSettings(next);
     return true;
+  }
+
+  function saveWidgetPreferences(widgets: AppSettings["widgets"]) {
+    const normalized = normalizeWidgetPreferences(widgets);
+    setSettings((current) => {
+      const next = { ...current, widgets: normalized };
+      void saveSettings(next);
+      return next;
+    });
   }
 
   async function saveBackgroundPreferences(
@@ -2319,6 +2346,8 @@ export function App({ runtime }: AppProps) {
                 setSettingsInitialSection("widgets");
                 setSettingsOpen(true);
               }}
+              onManageWidget={setWidgetSettingsId}
+              onPreferencesChange={saveWidgetPreferences}
               onOpenHealth={() => {
                 setSettingsInitialSection("health");
                 setSettingsOpen(true);
@@ -2745,6 +2774,10 @@ export function App({ runtime }: AppProps) {
           <SettingsPanel
             settings={settings}
             initialSection={settingsInitialSection}
+            onConfigureWidget={(id) => {
+              setSettingsOpen(false);
+              setWidgetSettingsId(id);
+            }}
             bookmarks={bookmarks}
             workspace={workspace}
             jobs={jobs}
@@ -2852,6 +2885,29 @@ export function App({ runtime }: AppProps) {
           />
         </Modal>
       )}
+
+      {widgetSettingsId && (() => {
+        const definition = WIDGET_DEFINITIONS.find((widget) => widget.id === widgetSettingsId);
+        if (!definition) return null;
+        return (
+          <Modal
+            title={`${t(definition.title as TranslationKey)} · ${t("设置")}`}
+            wide
+            variant="widget"
+            onClose={() => setWidgetSettingsId(undefined)}
+          >
+            <WidgetProductSettings
+              id={widgetSettingsId}
+              value={settings.widgets}
+              onChange={saveWidgetPreferences}
+              bookmarks={bookmarks}
+              workspace={workspace}
+              jobs={jobs}
+              healthPreferences={settings.bookmarkHealth}
+            />
+          </Modal>
+        );
+      })()}
 
       {toast && <div className="toast">{toast}</div>}
     </main>

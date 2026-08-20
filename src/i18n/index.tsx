@@ -40,6 +40,8 @@ const EN_MESSAGES = {
     "Choose, upload, and rotate new-tab backgrounds with a live preview.",
   "从 13 种预设中选择 2–8 个，并配置首屏顺序与数据偏好。":
     "Choose 2–8 of 13 widgets and configure their order and data preferences.",
+  "统一中心只管理启用、顺序与尺寸；每个齿轮会打开对应小部件的独立设置。":
+    "The widget center only manages visibility, order, and size. Each gear opens that widget's own settings.",
   "控制首页时间与每日古籍警句，并选择时间的排版样式。":
     "Control the home clock and daily quote, and choose a clock style.",
   "调整界面语言、本地搜索与网址打开方式。":

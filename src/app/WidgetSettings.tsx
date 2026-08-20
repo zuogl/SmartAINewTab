@@ -1,19 +1,24 @@
 import {
   ArrowDown,
   ArrowUp,
+  ArrowsOut,
   CheckCircle,
+  GearSix,
   Info,
   SquaresFour,
 } from "@phosphor-icons/react";
 import { useState } from "react";
-import type { WidgetId, WidgetPreferences } from "@/domain/types";
+import type {
+  WidgetId,
+  WidgetPreferences,
+  WidgetSize,
+} from "@/domain/types";
 import {
   DEFAULT_WIDGET_PREFERENCES,
   MAX_ACTIVE_WIDGETS,
   MIN_ACTIVE_WIDGETS,
-  WEATHER_LOCATIONS,
-  WIDGET_CURRENCIES,
   WIDGET_DEFINITIONS,
+  normalizeWidgetPreferences,
 } from "@/domain/widgets";
 import { WidgetIcon } from "./WidgetIcon";
 import { useI18n } from "@/i18n";
@@ -21,9 +26,11 @@ import { useI18n } from "@/i18n";
 export function WidgetSettings({
   value,
   onChange,
+  onConfigureWidget = () => undefined,
 }: {
   value: WidgetPreferences;
   onChange(next: WidgetPreferences): void;
+  onConfigureWidget?(id: WidgetId): void;
 }) {
   const { t, localize } = useI18n();
   const [message, setMessage] = useState("");
@@ -64,6 +71,11 @@ export function WidgetSettings({
     onChange({ ...value, activeIds });
   }
 
+  function setWidgetSize(id: WidgetId, size: WidgetSize) {
+    onChange({ ...value, sizes: { ...value.sizes, [id]: size } });
+    setMessage(localize("组件尺寸已更新", "Widget size updated"));
+  }
+
   return (
     <section className="settings-section widget-settings">
       <div className="widget-settings-hero">
@@ -71,7 +83,10 @@ export function WidgetSettings({
         <div>
           <strong>{t("首页小部件")}</strong>
           <small>
-            {t("小部件只出现在大分类之前的第一屏，并按数量自动切换尺寸")}
+            {localize(
+              "在首页直接拖拽排序、调整尺寸；每个小部件都保留自己的数据与显示设置",
+              "Drag to reorder and resize on the dashboard. Every widget keeps its own data and display settings.",
+            )}
           </small>
         </div>
         <label className="switch-row">
@@ -90,13 +105,16 @@ export function WidgetSettings({
           <span>{t("首屏小部件")}</span>
         </div>
         <p>
-          {t("允许 2–8 个。2–5 个会突出核心组件，6–8 个使用高密度双排布局。")}
+            {localize(
+              "允许 2–8 个。尺寸由每个小部件独立保存，布局会在不同屏幕宽度下自动换行。",
+              "Choose 2–8. Each widget keeps its own size and the grid wraps responsively.",
+            )}
         </p>
         <button
           type="button"
           className="secondary-button"
           onClick={() => {
-            onChange({ ...DEFAULT_WIDGET_PREFERENCES });
+            onChange(normalizeWidgetPreferences(DEFAULT_WIDGET_PREFERENCES));
             setMessage(t("已恢复默认的 6 个小部件"));
           }}
         >
@@ -104,62 +122,10 @@ export function WidgetSettings({
         </button>
       </div>
 
-      <div className="widget-data-options">
-        <label>
-          <span>{t("天气城市")}</span>
-          <select
-            value={value.weatherLocationId}
-            onChange={(event) =>
-              onChange({
-                ...value,
-                weatherLocationId: event.target.value as WidgetPreferences["weatherLocationId"],
-              })
-            }
-          >
-            {WEATHER_LOCATIONS.map((location) => (
-              <option key={location.id} value={location.id}>
-                {localize(location.label, location.labelEn)} ·{" "}
-                {localize(location.country, location.countryEn)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>{t("默认换算")}</span>
-          <span className="widget-currency-pair">
-            <select
-              aria-label={t("默认源货币")}
-              value={value.currencyBase}
-              onChange={(event) => {
-                const currencyBase = event.target.value as WidgetPreferences["currencyBase"];
-                onChange({
-                  ...value,
-                  currencyBase,
-                  currencyQuote:
-                    currencyBase === value.currencyQuote
-                      ? currencyBase === "USD" ? "CNY" : "USD"
-                      : value.currencyQuote,
-                });
-              }}
-            >
-              {WIDGET_CURRENCIES.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
-            </select>
-            <b>→</b>
-            <select
-              aria-label={t("默认目标货币")}
-              value={value.currencyQuote}
-              onChange={(event) => onChange({ ...value, currencyQuote: event.target.value as WidgetPreferences["currencyQuote"] })}
-            >
-              {WIDGET_CURRENCIES.filter((currency) => currency.code !== value.currencyBase).map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
-            </select>
-          </span>
-        </label>
-      </div>
-
       <div className="widget-library-heading">
         <div>
           <strong>{t("全部小部件")}</strong>
-          <span>{t("已启用的小部件可以调整首屏顺序")}</span>
+          <span>{localize("启用、排序、调整尺寸；齿轮会直接打开该小部件的设置弹窗", "Enable, order, and resize. The gear opens that widget's settings directly.")}</span>
         </div>
         {message && <small role="status">{message}</small>}
       </div>
@@ -169,7 +135,10 @@ export function WidgetSettings({
           const isActive = active.has(widget.id);
           const order = value.activeIds.indexOf(widget.id);
           return (
-            <article key={widget.id} className={isActive ? "is-active" : ""}>
+            <article
+              key={widget.id}
+              className={isActive ? "is-active" : ""}
+            >
               <button
                 type="button"
                 className="widget-library-toggle"
@@ -201,6 +170,43 @@ export function WidgetSettings({
                   </span>
                   <button type="button" aria-label={`↑ ${localize(widget.title, widget.titleEn)}`} disabled={order === 0} onClick={() => moveWidget(widget.id, -1)}><ArrowUp size={14} /></button>
                   <button type="button" aria-label={`↓ ${localize(widget.title, widget.titleEn)}`} disabled={order === value.activeIds.length - 1} onClick={() => moveWidget(widget.id, 1)}><ArrowDown size={14} /></button>
+                  <span className="widget-size-control" aria-label={localize("组件尺寸", "Widget size")}>
+                    <ArrowsOut size={14} />
+                    {(["compact", "medium", "large"] as const).map((size) => (
+                      <button
+                        type="button"
+                        key={size}
+                        className={value.sizes[widget.id] === size ? "is-active" : ""}
+                        aria-pressed={value.sizes[widget.id] === size}
+                        onClick={() => setWidgetSize(widget.id, size)}
+                      >
+                        {size === "compact"
+                          ? localize("小", "S")
+                          : size === "medium"
+                            ? localize("中", "M")
+                            : localize("大", "L")}
+                      </button>
+                    ))}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`${localize("设置", "Configure")} ${localize(widget.title, widget.titleEn)}`}
+                    onClick={() => onConfigureWidget(widget.id)}
+                  >
+                    <GearSix size={14} />
+                  </button>
+                </div>
+              )}
+              {!isActive && (
+                <div className="widget-order-controls widget-inactive-controls">
+                  <span>{localize("可先设置，再加入首页", "Configure before adding to the dashboard")}</span>
+                  <button
+                    type="button"
+                    aria-label={`${localize("设置", "Configure")} ${localize(widget.title, widget.titleEn)}`}
+                    onClick={() => onConfigureWidget(widget.id)}
+                  >
+                    <GearSix size={14} />
+                  </button>
                 </div>
               )}
             </article>
@@ -211,7 +217,10 @@ export function WidgetSettings({
       <div className="privacy-note widget-privacy-note">
         <Info size={17} />
         <span>
-          天气使用所选城市的公开坐标，汇率仅发送币种代码，热搜仅请求公开榜单；不会向这些服务发送书签、搜索记录、Cookie 或精确位置。联网失败时会显示明确错误，并优先使用最近一次本地缓存。
+          {localize(
+            "天气只发送所选或自定义坐标，汇率只发送币种代码，热搜只请求公开榜单；不会发送书签、搜索记录或 Cookie。自定义接口由你选择并需要单独授权，联网失败时优先使用最近一次缓存。",
+            "Weather sends only the selected coordinates, currency sends only currency codes, and trends use public feeds. Bookmarks, searches, and cookies are never sent. Custom endpoints require separate permission and cached data is used when available.",
+          )}
         </span>
       </div>
     </section>

@@ -41,6 +41,7 @@ import type {
   LanguagePreference,
   ProviderConfig,
   WidgetPreferences,
+  WidgetId,
   WorkspaceLayout,
 } from "@/domain/types";
 import {
@@ -83,6 +84,7 @@ interface SettingsPanelProps {
   cloudState: CloudState;
   backgroundAssets?: BackgroundAsset[];
   initialSection?: SettingsSectionId;
+  onConfigureWidget?(id: WidgetId): void;
   onSave(next: AppSettings): Promise<boolean>;
   onStartTagging(
     scope: AiTaggingScope,
@@ -160,7 +162,7 @@ const SETTINGS_SECTION_COPY: Record<
   },
   widgets: {
     title: "小部件中心",
-    description: "从 13 种预设中选择 2–8 个，并配置首屏顺序与数据偏好。",
+    description: "统一中心只管理启用、顺序与尺寸；每个齿轮会打开对应小部件的独立设置。",
   },
   display: {
     title: "屏幕展示",
@@ -180,6 +182,7 @@ export function SettingsPanel({
   cloudState,
   backgroundAssets = [],
   initialSection = "tagging",
+  onConfigureWidget,
   onSave,
   onStartTagging,
   onUndoAiOrganization,
@@ -1537,7 +1540,11 @@ export function SettingsPanel({
       )}
 
       {activeSection === "widgets" && (
-        <WidgetSettings value={widgets} onChange={setWidgets} />
+        <WidgetSettings
+          value={widgets}
+          onChange={setWidgets}
+          onConfigureWidget={onConfigureWidget}
+        />
       )}
 
       {activeSection === "health" && (

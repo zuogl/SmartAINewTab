@@ -3,6 +3,7 @@ import {
   DEFAULT_ACTIVE_WIDGET_IDS,
   DEFAULT_WIDGET_PREFERENCES,
   getChineseHoliday,
+  getRegionalHoliday,
   MAX_ACTIVE_WIDGETS,
   MIN_ACTIVE_WIDGETS,
   normalizeWidgetPreferences,
@@ -25,6 +26,11 @@ describe("widget configuration domain", () => {
       ]),
     );
     expect(DEFAULT_WIDGET_PREFERENCES.enabled).toBe(true);
+    expect(DEFAULT_WIDGET_PREFERENCES.currency.quotes).toEqual(["USD", "EUR", "JPY"]);
+    expect(DEFAULT_WIDGET_PREFERENCES.hotSearch.itemLimit).toBe(10);
+    expect(DEFAULT_WIDGET_PREFERENCES.worldClock.clockIds).toHaveLength(4);
+    expect(DEFAULT_WIDGET_PREFERENCES.calendar.view).toBe("month");
+    expect(DEFAULT_WIDGET_PREFERENCES.calendar.defaultReminderMinutes).toBe(15);
   });
 
   it("normalizes malformed preferences into the two-to-eight invariant", () => {
@@ -48,6 +54,59 @@ describe("widget configuration domain", () => {
     expect(invalid.currencyBase).not.toBe(invalid.currencyQuote);
   });
 
+  it("migrates legacy values and bounds every independent widget setting", () => {
+    const normalized = normalizeWidgetPreferences({
+      weatherLocationId: "tokyo",
+      currencyBase: "EUR",
+      currencyQuote: "GBP",
+      sizes: { weather: "large", calendar: "invalid" as never } as never,
+      weather: {
+        locationId: "custom",
+        customLocation: { name: "Somewhere", country: "Earth", latitude: 130, longitude: -240 },
+        provider: "custom",
+        customEndpoint: " https://weather.example.com/ ",
+        units: "imperial",
+        forecastDays: 7,
+        showDetails: false,
+      },
+      worldClock: {
+        clockIds: ["tokyo", "tokyo", "unknown" as never],
+        style: "analog",
+        hourCycle: "12",
+        showDate: false,
+      },
+      currency: {
+        base: "USD",
+        quotes: ["USD", "EUR", "EUR", "JPY"],
+        provider: "custom",
+        customEndpoint: " https://rates.example.com ",
+      },
+      hotSearch: {
+        platforms: ["github"],
+        defaultPlatform: "baidu",
+        itemLimit: 50,
+      },
+      calendar: {
+        ...DEFAULT_WIDGET_PREFERENCES.calendar,
+        todos: [{ id: "legacy", title: "Legacy task", date: "2026-08-20", completed: false }],
+      } as never,
+    });
+
+    expect(normalized.sizes.weather).toBe("large");
+    expect(normalized.sizes.calendar).toBe("compact");
+    expect(normalized.weather.customLocation).toMatchObject({ latitude: 90, longitude: -180 });
+    expect(normalized.weather.customEndpoint).toBe("https://weather.example.com/");
+    expect(normalized.worldClock.clockIds).toEqual(["tokyo"]);
+    expect(normalized.currency.quotes).toEqual(["EUR", "JPY"]);
+    expect(normalized.currencyQuote).toBe("EUR");
+    expect(normalized.hotSearch.defaultPlatform).toBe("github");
+    expect(normalized.calendar.todos[0]).toMatchObject({
+      time: "",
+      priority: "medium",
+      reminderMinutes: 15,
+    });
+  });
+
   it("assigns different visual density for the same widget as first-screen count changes", () => {
     expect(widgetVisualSize(2, 0)).toBe("large");
     expect(widgetVisualSize(3, 0)).toBe("large");
@@ -64,5 +123,8 @@ describe("widget configuration domain", () => {
     expect(getChineseHoliday(new Date(2026, 4, 1))).toBe("劳动节");
     expect(getChineseHoliday(new Date(2026, 9, 2))).toBe("国庆节");
     expect(getChineseHoliday(new Date(2026, 7, 3))).toBeUndefined();
+    expect(getRegionalHoliday(new Date(2026, 6, 4), "US")).toBe("美国独立日");
+    expect(getRegionalHoliday(new Date(2026, 10, 26), "US")).toBe("感恩节");
+    expect(getRegionalHoliday(new Date(2026, 1, 11), "JP")).toBe("建国纪念日");
   });
 });

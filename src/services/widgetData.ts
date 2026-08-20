@@ -1,4 +1,8 @@
-import type { WidgetCurrencyCode } from "@/domain/types";
+import type {
+  WidgetCurrencyCode,
+  WidgetHotSearchLimit,
+  WidgetHotSearchPlatform,
+} from "@/domain/types";
 
 const CACHE_PREFIX = "smartNewTab.widgetCache.v1.";
 const WEATHER_TTL = 20 * 60 * 1_000;
@@ -25,6 +29,15 @@ export interface WeatherForecast {
   code: number;
   updatedAt: string;
   days: WeatherDay[];
+  temperatureUnit: "°C" | "°F";
+  windSpeedUnit: "km/h" | "mph";
+}
+
+export interface WeatherRequestOptions {
+  provider?: "open-meteo" | "custom";
+  customEndpoint?: string;
+  units?: "metric" | "imperial";
+  forecastDays?: 0 | 3 | 7;
 }
 
 export interface CurrencyRate {
@@ -34,7 +47,7 @@ export interface CurrencyRate {
   date: string;
 }
 
-export type HotSearchPlatform = "baidu" | "bilibili" | "github" | "hacker-news";
+export type HotSearchPlatform = WidgetHotSearchPlatform;
 
 export function hotSearchServiceUrls(platform: HotSearchPlatform): string[] {
   const urls: Record<HotSearchPlatform, string> = {
@@ -63,8 +76,16 @@ export async function loadWeatherForecast(
   latitude: number,
   longitude: number,
   force = false,
+  options: WeatherRequestOptions = {},
 ): Promise<WeatherForecast> {
-  const key = `weather:${latitude.toFixed(3)}:${longitude.toFixed(3)}`;
+  const provider = options.provider ?? "open-meteo";
+  const units = options.units ?? "metric";
+  const forecastDays = options.forecastDays ?? 3;
+  const endpoint = provider === "custom"
+    ? options.customEndpoint?.trim().replace(/\/+$/, "")
+    : `${WEATHER_SERVICE_URL}/v1/forecast`;
+  if (!endpoint) throw new Error("请先配置天气自定义接口地址");
+  const key = `weather:${provider}:${endpoint}:${latitude.toFixed(3)}:${longitude.toFixed(3)}:${units}:${forecastDays}`;
   return cachedRequest(key, WEATHER_TTL, force, async () => {
     const params = new URLSearchParams({
       latitude: String(latitude),
@@ -74,8 +95,12 @@ export async function loadWeatherForecast(
       daily:
         "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
       timezone: "auto",
-      forecast_days: "4",
+      forecast_days: String(Math.max(1, forecastDays + 1)),
+      ...(units === "imperial"
+        ? { temperature_unit: "fahrenheit", wind_speed_unit: "mph" }
+        : {}),
     });
+    const separator = endpoint.includes("?") ? "&" : "?";
     const payload = await requestJson<{
       current?: {
         time?: string;
@@ -92,7 +117,17 @@ export async function loadWeatherForecast(
         temperature_2m_min?: number[];
         precipitation_probability_max?: number[];
       };
-    }>(`${WEATHER_SERVICE_URL}/v1/forecast?${params}`);
+      temperature?: number;
+      apparentTemperature?: number;
+      humidity?: number;
+      windSpeed?: number;
+      code?: number;
+      updatedAt?: string;
+      days?: WeatherDay[];
+    }>(`${endpoint}${separator}${params}`);
+    if (provider === "custom" && typeof payload.temperature === "number") {
+      return normalizeCustomWeather(payload, units, forecastDays);
+    }
     const current = payload.current;
     const daily = payload.daily;
     if (
@@ -108,7 +143,7 @@ export async function loadWeatherForecast(
       windSpeed: numberOr(current.wind_speed_10m, 0),
       code: numberOr(current.weather_code, 0),
       updatedAt: current.time ?? new Date().toISOString(),
-      days: daily.time.slice(0, 4).map((date, index) => ({
+      days: daily.time.slice(0, Math.max(1, forecastDays + 1)).map((date, index) => ({
         date,
         code: numberOr(daily.weather_code?.[index], 0),
         high: numberOr(daily.temperature_2m_max?.[index], 0),
@@ -118,49 +153,126 @@ export async function loadWeatherForecast(
           0,
         ),
       })),
+      temperatureUnit: units === "imperial" ? "°F" : "°C",
+      windSpeedUnit: units === "imperial" ? "mph" : "km/h",
     };
   });
+}
+
+export interface CurrencyRequestOptions {
+  provider?: "frankfurter" | "custom";
+  customEndpoint?: string;
 }
 
 export async function loadCurrencyRate(
   base: WidgetCurrencyCode,
   quote: WidgetCurrencyCode,
   force = false,
+  options: CurrencyRequestOptions = {},
 ): Promise<CurrencyRate> {
   if (base === quote) return { base, quote, rate: 1, date: "即时" };
-  return cachedRequest(`currency:${base}:${quote}`, CURRENCY_TTL, force, async () => {
+  const provider = options.provider ?? "frankfurter";
+  const endpoint = provider === "custom"
+    ? options.customEndpoint?.trim().replace(/\/+$/, "")
+    : CURRENCY_SERVICE_URL;
+  if (!endpoint) throw new Error("请先配置汇率自定义接口地址");
+  return cachedRequest(`currency:${provider}:${endpoint}:${base}:${quote}`, CURRENCY_TTL, force, async () => {
+    const customParams = new URLSearchParams({ base, symbols: quote });
+    const url = provider === "custom"
+      ? `${endpoint}${endpoint.includes("?") ? "&" : "?"}${customParams}`
+      : `${endpoint}/v2/rate/${base}/${quote}`;
     const payload = await requestJson<{
       date?: string;
       base?: string;
       quote?: string;
       rate?: number;
-    }>(`${CURRENCY_SERVICE_URL}/v2/rate/${base}/${quote}`);
-    if (typeof payload.rate !== "number" || !Number.isFinite(payload.rate)) {
+      rates?: Partial<Record<WidgetCurrencyCode, number>>;
+    }>(url);
+    const rate = payload.rate ?? payload.rates?.[quote];
+    if (typeof rate !== "number" || !Number.isFinite(rate)) {
       throw new Error("汇率服务返回了无法识别的数据");
     }
     return {
       base,
       quote,
-      rate: payload.rate,
+      rate,
       date: payload.date ?? "最近工作日",
     };
   });
 }
 
+export async function loadCurrencyRates(
+  base: WidgetCurrencyCode,
+  quotes: WidgetCurrencyCode[],
+  force = false,
+  options: CurrencyRequestOptions = {},
+): Promise<CurrencyRate[]> {
+  const uniqueQuotes = [...new Set(quotes)].filter((quote) => quote !== base);
+  if (uniqueQuotes.length <= 1) {
+    return Promise.all(uniqueQuotes.map((quote) => loadCurrencyRate(base, quote, force, options)));
+  }
+  const provider = options.provider ?? "frankfurter";
+  const endpoint = provider === "custom"
+    ? options.customEndpoint?.trim().replace(/\/+$/, "")
+    : CURRENCY_SERVICE_URL;
+  if (!endpoint) throw new Error("请先配置汇率自定义接口地址");
+  const quoteList = uniqueQuotes.join(",");
+  return cachedRequest(
+    `currency-multi:${provider}:${endpoint}:${base}:${quoteList}`,
+    CURRENCY_TTL,
+    force,
+    async () => {
+      const params = new URLSearchParams(
+        provider === "custom"
+          ? { base, symbols: quoteList }
+          : { base, quotes: quoteList },
+      );
+      const path = provider === "custom" ? endpoint : `${endpoint}/v2/rates`;
+      const payload = await requestJson<
+        | Array<{ date?: string; base?: string; quote?: string; rate?: number }>
+        | { date?: string; base?: string; rates?: Partial<Record<WidgetCurrencyCode, number>> }
+      >(`${path}${path.includes("?") ? "&" : "?"}${params}`);
+      const rows = Array.isArray(payload)
+        ? payload
+        : uniqueQuotes.map((quote) => ({
+            date: payload.date,
+            base: payload.base,
+            quote,
+            rate: payload.rates?.[quote],
+          }));
+      const byQuote = new Map(rows.map((row) => [row.quote, row]));
+      return uniqueQuotes.map((quote) => {
+        const row = byQuote.get(quote);
+        if (typeof row?.rate !== "number" || !Number.isFinite(row.rate)) {
+          throw new Error(`汇率服务没有返回 ${quote} 的有效汇率`);
+        }
+        return {
+          base,
+          quote,
+          rate: row.rate,
+          date: row.date ?? "最近工作日",
+        };
+      });
+    },
+  );
+}
+
 export async function loadHotSearchFeed(
   platform: HotSearchPlatform,
   force = false,
+  itemLimit: WidgetHotSearchLimit = 10,
 ): Promise<HotSearchFeed> {
-  return cachedRequest(`hot:${platform}`, HOT_SEARCH_TTL, force, async () => {
-    const items = await hotSearchLoaders[platform]();
+  const limit = itemLimit === "all" ? 50 : itemLimit;
+  return cachedRequest(`hot:${platform}:${limit}`, HOT_SEARCH_TTL, force, async () => {
+    const items = await hotSearchLoaders[platform](limit);
     if (items.length === 0) throw new Error("该平台当前没有返回榜单");
-    return { platform, updatedAt: Date.now(), items: items.slice(0, 8) };
+    return { platform, updatedAt: Date.now(), items: items.slice(0, limit) };
   });
 }
 
 const hotSearchLoaders: Record<
   HotSearchPlatform,
-  () => Promise<HotSearchItem[]>
+  (limit: number) => Promise<HotSearchItem[]>
 > = {
   baidu: async () => {
     const payload = await requestJson<{
@@ -203,13 +315,13 @@ const hotSearchLoaders: Record<
         };
       });
   },
-  github: async () => {
+  github: async (limit) => {
     const since = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
     const params = new URLSearchParams({
       q: `created:>${since}`,
       sort: "stars",
       order: "desc",
-      per_page: "8",
+      per_page: String(Math.min(50, limit)),
     });
     const payload = await requestJson<{
       items?: Array<{
@@ -232,12 +344,12 @@ const hotSearchLoaders: Record<
         metric: row.stargazers_count ? `★ ${compactNumber(row.stargazers_count)}` : undefined,
       }));
   },
-  "hacker-news": async () => {
+  "hacker-news": async (limit) => {
     const ids = await requestJson<number[]>(
       "https://hacker-news.firebaseio.com/v0/topstories.json",
     );
     const rows = await Promise.all(
-      ids.slice(0, 8).map((id) =>
+      ids.slice(0, Math.min(50, limit)).map((id) =>
         requestJson<{
           id?: number;
           title?: string;
@@ -258,6 +370,40 @@ const hotSearchLoaders: Record<
       }));
   },
 };
+
+function normalizeCustomWeather(
+  payload: {
+    temperature?: number;
+    apparentTemperature?: number;
+    humidity?: number;
+    windSpeed?: number;
+    code?: number;
+    updatedAt?: string;
+    days?: WeatherDay[];
+  },
+  units: "metric" | "imperial",
+  forecastDays: number,
+): WeatherForecast {
+  if (typeof payload.temperature !== "number" || !Number.isFinite(payload.temperature)) {
+    throw new Error("天气服务返回了无法识别的数据");
+  }
+  return {
+    temperature: payload.temperature,
+    apparentTemperature: numberOr(payload.apparentTemperature, payload.temperature),
+    humidity: numberOr(payload.humidity, 0),
+    windSpeed: numberOr(payload.windSpeed, 0),
+    code: numberOr(payload.code, 0),
+    updatedAt: payload.updatedAt ?? new Date().toISOString(),
+    days: (payload.days ?? []).slice(0, Math.max(1, forecastDays + 1)).filter((day) =>
+      typeof day.date === "string" &&
+      typeof day.code === "number" &&
+      typeof day.high === "number" &&
+      typeof day.low === "number" &&
+      typeof day.precipitationProbability === "number"),
+    temperatureUnit: units === "imperial" ? "°F" : "°C",
+    windSpeedUnit: units === "imperial" ? "mph" : "km/h",
+  };
+}
 
 async function requestJson<T>(url: string, headers?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
