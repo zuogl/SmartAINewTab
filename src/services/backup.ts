@@ -130,6 +130,7 @@ const settingsSchema = z.object({
   cloudApiBaseUrl: z.string().max(20_000),
   autoTagNewBookmarks: z.boolean(),
   autoOrganizeBookmarks: z.boolean().optional().default(true),
+  autoDeleteEmptyCategories: z.boolean().optional().default(false),
   includeSummaries: z.boolean(),
   openInNewTab: z.boolean(),
   bookmarkHealth: z

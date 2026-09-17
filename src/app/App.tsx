@@ -86,6 +86,7 @@ import {
   moveBookmarkRelativeToRootItemInWorkspace,
   moveGroupInWorkspace,
   removeBookmarkFromWorkspace,
+  removeEmptyCategories,
   reconcileWorkspace,
   syncWorkspaceRootOrders,
   UNCATEGORIZED_CATEGORY_ID,
@@ -456,6 +457,11 @@ export function App({ runtime }: AppProps) {
   const backgroundLibraryRef = useRef<{ revoke(): void } | undefined>(undefined);
   const backgroundRotationInitializedRef = useRef(false);
   const commandRequestIdRef = useRef(0);
+  const searchRequestIdRef = useRef(0);
+
+  useEffect(() => () => {
+    searchRequestIdRef.current += 1;
+  }, []);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -642,9 +648,16 @@ export function App({ runtime }: AppProps) {
 
   useEffect(() => {
     if (!workspace || !initialized.current) return;
+    if (settings.autoDeleteEmptyCategories) {
+      const cleaned = removeEmptyCategories(workspace);
+      if (cleaned !== workspace) {
+        setWorkspace(cleaned);
+        return;
+      }
+    }
     const timeout = window.setTimeout(() => void saveWorkspace(workspace), 180);
     return () => window.clearTimeout(timeout);
-  }, [workspace]);
+  }, [settings.autoDeleteEmptyCategories, workspace]);
 
   useEffect(() => {
     const interval = window.setInterval(() => void refreshJobs(), 1200);
@@ -1171,6 +1184,7 @@ export function App({ runtime }: AppProps) {
 
   async function handleSearch(event: FormEvent) {
     event.preventDefault();
+    const requestId = ++searchRequestIdRef.current;
     const value = query.trim();
     if (!value) {
       searchInput.current?.focus();
@@ -1193,7 +1207,14 @@ export function App({ runtime }: AppProps) {
       workspace!,
       settings,
     );
+    if (requestId !== searchRequestIdRef.current) return;
     setResolution(result);
+    if (
+      result.hits.length === 1 &&
+      (result.action === "focus" || result.action === "candidates")
+    ) {
+      await runtime.openUrl(result.hits[0]!.bookmark.url, settings.openInNewTab);
+    }
   }
 
   async function handleSaveBookmark(draft: BookmarkDraft) {
@@ -1547,6 +1568,10 @@ export function App({ runtime }: AppProps) {
   function handleCategorySubmit(name: string, icon: CategoryIcon) {
     const trimmed = name.trim();
     if (!trimmed || !categoryEditor) return;
+    if (!categoryEditor.categoryId && settings.autoDeleteEmptyCategories) {
+      setToast("新增空大类前，请先关闭自动删除空大类。");
+      return;
+    }
     if (!categoryEditor.categoryId && workspace!.categories.length >= 20) {
       setToast("最多保留 20 个大分类");
       setCategoryEditor(undefined);
@@ -2035,10 +2060,8 @@ export function App({ runtime }: AppProps) {
       bookmarks,
       settings,
     );
-    await Promise.all([
-      saveWorkspace(result.layout),
-      saveSettings(result.settings),
-    ]);
+    await saveSettings(result.settings);
+    await saveWorkspace(result.layout);
     setWorkspace(result.layout);
     setSettings(result.settings);
     await refreshBookmarks();
@@ -2206,6 +2229,7 @@ export function App({ runtime }: AppProps) {
             }}
             onChange={(event) => {
               const nextQuery = event.target.value;
+              searchRequestIdRef.current += 1;
               setQuery(nextQuery);
               if (!nextQuery) setResolution(undefined);
               if (commandUi && commandUi.input !== nextQuery) {
@@ -2238,6 +2262,7 @@ export function App({ runtime }: AppProps) {
               type="button"
               className={mode === "web" ? "active" : ""}
               onClick={() => {
+                searchRequestIdRef.current += 1;
                 setMode("web");
                 setResolution(undefined);
               }}
@@ -2247,7 +2272,10 @@ export function App({ runtime }: AppProps) {
             <button
               type="button"
               className={mode === "bookmarks" ? "active" : ""}
-              onClick={() => setMode("bookmarks")}
+              onClick={() => {
+                searchRequestIdRef.current += 1;
+                setMode("bookmarks");
+              }}
             >
               Bookmarks
             </button>
@@ -2543,6 +2571,12 @@ export function App({ runtime }: AppProps) {
             <button
               className="rail-add"
               onClick={() => {
+                if (settings.autoDeleteEmptyCategories) {
+                  setToast("新增空大类前，请先关闭自动删除空大类。");
+                  setSettingsInitialSection("general");
+                  setSettingsOpen(true);
+                  return;
+                }
                 const usedIcons = new Set(
                   workspace.categories.map((category) => category.icon),
                 );

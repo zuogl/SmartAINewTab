@@ -300,6 +300,9 @@ export function SettingsPanel({
     settings.autoOrganizeBookmarks,
   );
   const [openInNewTab, setOpenInNewTab] = useState(settings.openInNewTab);
+  const [autoDeleteEmptyCategories, setAutoDeleteEmptyCategories] = useState(
+    settings.autoDeleteEmptyCategories,
+  );
   const [bookmarkHealth, setBookmarkHealth] = useState(
     settings.bookmarkHealth,
   );
@@ -339,6 +342,7 @@ export function SettingsPanel({
     autoTagNewBookmarks !== settings.autoTagNewBookmarks ||
     autoOrganizeBookmarks !== settings.autoOrganizeBookmarks ||
     openInNewTab !== settings.openInNewTab ||
+    autoDeleteEmptyCategories !== settings.autoDeleteEmptyCategories ||
     JSON.stringify(bookmarkHealth) !== JSON.stringify(settings.bookmarkHealth) ||
     JSON.stringify(screenDisplay) !== JSON.stringify(settings.screenDisplay) ||
     JSON.stringify(widgets) !== JSON.stringify(settings.widgets) ||
@@ -356,6 +360,10 @@ export function SettingsPanel({
   useEffect(() => {
     setLanguage(settings.language);
   }, [settings.language]);
+
+  useEffect(() => {
+    setAutoDeleteEmptyCategories(settings.autoDeleteEmptyCategories);
+  }, [settings.autoDeleteEmptyCategories]);
 
   useEffect(() => {
     setBackground(settings.background);
@@ -425,6 +433,7 @@ export function SettingsPanel({
       autoOrganizeBookmarks,
       includeSummaries,
       openInNewTab,
+      autoDeleteEmptyCategories,
       bookmarkHealth,
       screenDisplay,
       widgets,
@@ -1348,6 +1357,19 @@ export function SettingsPanel({
                 alwaysShowCategoryRail: event.target.checked,
               }))
             }
+          />
+        </label>
+        <label className="switch-row">
+          <span className="switch-copy">
+            <strong>{t("自动删除空大类")}</strong>
+            <small>
+              {t("开启并保存后，自动删除没有网站的大类（包括只有空分组的大类）。保留系统“未分类”，不会删除书签。新增空大类前需先关闭此开关。")}
+            </small>
+          </span>
+          <input
+            type="checkbox"
+            checked={autoDeleteEmptyCategories}
+            onChange={(event) => setAutoDeleteEmptyCategories(event.target.checked)}
           />
         </label>
         <label className="switch-row">

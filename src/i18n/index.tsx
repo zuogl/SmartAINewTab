@@ -59,6 +59,9 @@ const EN_MESSAGES = {
   "始终显示右侧一级分类": "Always show the category rail",
   "关闭后分类栏隐藏，鼠标移动到屏幕最右侧时立即显示":
     "When off, the rail appears only when the pointer reaches the right edge.",
+  "自动删除空大类": "Automatically delete empty categories",
+  "开启并保存后，自动删除没有网站的大类（包括只有空分组的大类）。保留系统“未分类”，不会删除书签。新增空大类前需先关闭此开关。": "After saving, automatically delete categories with no websites, including those containing only empty groups. Keeps Uncategorized and does not delete bookmarks. Turn this off before creating an empty category.",
+  "新增空大类前，请先关闭自动删除空大类。": "Turn off automatic deletion of empty categories before creating an empty category.",
   "显示空的“未分类”分类": "Show an empty Uncategorized category",
   "关闭后，当未分类书签为 0 时隐藏；新增未分类书签后自动显示。":
     "When off, Uncategorized is hidden at zero bookmarks and reappears automatically when a new uncategorized bookmark is added.",

@@ -450,6 +450,31 @@ export function visibleCategoriesForDisplay(
   );
 }
 
+/** Remove empty user categories, retaining the system inbox for new bookmarks. */
+export function removeEmptyCategories(
+  workspace: WorkspaceLayout,
+): WorkspaceLayout {
+  const categories = workspace.categories.filter(
+    (category) =>
+      category.id === UNCATEGORIZED_CATEGORY_ID ||
+      category.title === UNCATEGORIZED_TITLE ||
+      getCategoryBookmarkIds(category).length > 0,
+  );
+  if (categories.length === workspace.categories.length) return workspace;
+  if (categories.length === 0) categories.push(createUncategorizedCategory());
+  return {
+    ...workspace,
+    categories,
+    activeCategoryId: categories.some(
+      (category) => category.id === workspace.activeCategoryId,
+    )
+      ? workspace.activeCategoryId
+      : (categories.find((category) => getCategoryBookmarkIds(category).length > 0)
+          ?? categories[0]!).id,
+    updatedAt: Date.now(),
+  };
+}
+
 function uniqueGroupTitle(
   category: BookmarkCategory,
   preferredTitle: string,

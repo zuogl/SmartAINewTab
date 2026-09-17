@@ -363,6 +363,7 @@ export interface AppSettings {
   cloudApiBaseUrl: string;
   autoTagNewBookmarks: boolean;
   autoOrganizeBookmarks: boolean;
+  autoDeleteEmptyCategories: boolean;
   includeSummaries: boolean;
   openInNewTab: boolean;
   bookmarkHealth: BookmarkHealthPreferences;

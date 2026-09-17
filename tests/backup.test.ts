@@ -29,6 +29,21 @@ describe("full backup and restore", () => {
     await database.metadata.clear();
   });
 
+  it("preserves the cleanup preference in backups and defaults legacy backups to off", async () => {
+    const backup = await createBackupDocument(
+      buildWorkspaceFromBookmarks([original]),
+      { ...DEFAULT_SETTINGS, autoDeleteEmptyCategories: true },
+      [original],
+    );
+    const restored = await restoreBackupDocument(serializeBackup(backup), [original], DEFAULT_SETTINGS);
+    expect(restored.settings.autoDeleteEmptyCategories).toBe(true);
+
+    const legacy = JSON.parse(serializeBackup(backup));
+    delete legacy.settings.autoDeleteEmptyCategories;
+    const restoredLegacy = await restoreBackupDocument(JSON.stringify(legacy), [original], DEFAULT_SETTINGS);
+    expect(restoredLegacy.settings.autoDeleteEmptyCategories).toBe(false);
+  });
+
   it("exports layout and metadata without the provider API key", async () => {
     await database.metadata.put({
       bookmarkId: original.id,
