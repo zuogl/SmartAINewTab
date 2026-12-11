@@ -506,6 +506,9 @@ describe("persistent AI job queue", () => {
     vi.stubGlobal("chrome", {
       runtime: { id: "test-extension" },
       permissions: { contains: vi.fn().mockResolvedValue(true) },
+      declarativeNetRequest: {
+        updateSessionRules: vi.fn().mockResolvedValue(undefined),
+      },
     });
     const fetchMock = vi.fn(async (
       input: RequestInfo | URL,

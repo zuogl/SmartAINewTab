@@ -29,6 +29,21 @@ describe("full backup and restore", () => {
     await database.metadata.clear();
   });
 
+  it("preserves the cleanup preference in backups and defaults legacy backups to off", async () => {
+    const backup = await createBackupDocument(
+      buildWorkspaceFromBookmarks([original]),
+      { ...DEFAULT_SETTINGS, autoDeleteEmptyCategories: true },
+      [original],
+    );
+    const restored = await restoreBackupDocument(serializeBackup(backup), [original], DEFAULT_SETTINGS);
+    expect(restored.settings.autoDeleteEmptyCategories).toBe(true);
+
+    const legacy = JSON.parse(serializeBackup(backup));
+    delete legacy.settings.autoDeleteEmptyCategories;
+    const restoredLegacy = await restoreBackupDocument(JSON.stringify(legacy), [original], DEFAULT_SETTINGS);
+    expect(restoredLegacy.settings.autoDeleteEmptyCategories).toBe(false);
+  });
+
   it("exports layout and metadata without the provider API key", async () => {
     await database.metadata.put({
       bookmarkId: original.id,
@@ -259,6 +274,80 @@ describe("full backup and restore", () => {
       );
       expect(result.settings.language).toBe(language);
     }
+  });
+
+  it("round-trips independent widget layouts, multi-currency targets, and todos", async () => {
+    const settings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      widgets: {
+        ...DEFAULT_SETTINGS.widgets,
+        sizes: { ...DEFAULT_SETTINGS.widgets.sizes, calendar: "large", currency: "medium" },
+        calendar: {
+          ...DEFAULT_SETTINGS.widgets.calendar,
+          view: "agenda",
+          todos: [{
+            id: "todo-1",
+            title: "Review release",
+            date: "2026-08-20",
+            time: "09:30",
+            priority: "high",
+            reminderMinutes: 15,
+            completed: false,
+          }],
+        },
+        worldClock: {
+          ...DEFAULT_SETTINGS.widgets.worldClock,
+          clockIds: ["tokyo", "sydney"],
+          style: "analog",
+        },
+        currency: {
+          ...DEFAULT_SETTINGS.widgets.currency,
+          base: "USD",
+          quotes: ["EUR", "JPY", "AUD"],
+        },
+      },
+    };
+    const backup = await createBackupDocument(
+      buildWorkspaceFromBookmarks([original]),
+      settings,
+      [original],
+    );
+
+    const result = await restoreBackupDocument(
+      serializeBackup(backup),
+      [original],
+      DEFAULT_SETTINGS,
+    );
+
+    expect(result.settings.widgets.sizes).toMatchObject({ calendar: "large", currency: "medium" });
+    expect(result.settings.widgets.calendar.todos[0]).toMatchObject({ title: "Review release" });
+    expect(result.settings.widgets.worldClock).toMatchObject({ clockIds: ["tokyo", "sydney"], style: "analog" });
+    expect(result.settings.widgets.currency).toMatchObject({ base: "USD", quotes: ["EUR", "JPY", "AUD"] });
+  });
+
+  it("migrates the legacy flat widget settings from older backups", async () => {
+    const backup = await createBackupDocument(
+      buildWorkspaceFromBookmarks([original]),
+      DEFAULT_SETTINGS,
+      [original],
+    );
+    backup.settings.widgets = {
+      enabled: true,
+      activeIds: ["weather", "currency"],
+      weatherLocationId: "tokyo",
+      currencyBase: "EUR",
+      currencyQuote: "GBP",
+    } as unknown as AppSettings["widgets"];
+
+    const result = await restoreBackupDocument(
+      serializeBackup(backup),
+      [original],
+      DEFAULT_SETTINGS,
+    );
+
+    expect(result.settings.widgets.weather.locationId).toBe("tokyo");
+    expect(result.settings.widgets.currency).toMatchObject({ base: "EUR", quotes: ["GBP"] });
+    expect(result.settings.widgets.sizes.weather).toBe("compact");
   });
 
   it("restores legacy backups with safe bookmark-health defaults", async () => {

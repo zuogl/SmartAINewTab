@@ -205,15 +205,43 @@ export type WidgetId =
   | "quick-note"
   | "daily-quote";
 
+export type WidgetSize = "compact" | "medium" | "large";
+
 export type WidgetWeatherLocationId =
   | "beijing"
   | "shanghai"
   | "shenzhen"
+  | "hangzhou"
+  | "guangzhou"
+  | "chengdu"
+  | "nanjing"
+  | "wuhan"
+  | "suzhou"
+  | "chongqing"
+  | "xian"
   | "hong-kong"
+  | "taipei"
   | "singapore"
+  | "bangkok"
   | "tokyo"
+  | "seoul"
+  | "delhi"
+  | "dubai"
   | "london"
-  | "new-york";
+  | "paris"
+  | "berlin"
+  | "frankfurt"
+  | "moscow"
+  | "cairo"
+  | "johannesburg"
+  | "new-york"
+  | "san-francisco"
+  | "los-angeles"
+  | "toronto"
+  | "mexico-city"
+  | "sao-paulo"
+  | "sydney"
+  | "custom";
 
 export type WidgetCurrencyCode =
   | "CNY"
@@ -222,11 +250,168 @@ export type WidgetCurrencyCode =
   | "GBP"
   | "JPY"
   | "HKD"
-  | "SGD";
+  | "SGD"
+  | "KRW"
+  | "INR"
+  | "CAD"
+  | "AUD"
+  | "NZD"
+  | "CHF"
+  | "SEK"
+  | "NOK"
+  | "DKK"
+  | "PLN"
+  | "BRL"
+  | "MXN"
+  | "ZAR";
+
+export type WidgetWorldClockId =
+  | "utc"
+  | "beijing"
+  | "shanghai"
+  | "hong-kong"
+  | "taipei"
+  | "tokyo"
+  | "seoul"
+  | "singapore"
+  | "bangkok"
+  | "jakarta"
+  | "delhi"
+  | "dubai"
+  | "london"
+  | "paris"
+  | "berlin"
+  | "frankfurt"
+  | "amsterdam"
+  | "moscow"
+  | "cairo"
+  | "johannesburg"
+  | "new-york"
+  | "san-francisco"
+  | "los-angeles"
+  | "toronto"
+  | "vancouver"
+  | "mexico-city"
+  | "sao-paulo"
+  | "sydney";
+export type WidgetCalendarView = "today" | "month" | "week" | "agenda";
+export type WidgetWeekStart = "locale" | "monday" | "sunday";
+export type WidgetHolidayRegion = "auto" | "CN" | "US" | "JP" | "KR" | "GB" | "none";
+export type WidgetHotSearchPlatform =
+  | "baidu"
+  | "bilibili"
+  | "weibo"
+  | "zhihu"
+  | "github"
+  | "hacker-news"
+  | "product-hunt"
+  | "stack-overflow"
+  | "dev-community"
+  | "lobsters"
+  | "google-trends"
+  | "search-engine-land"
+  | "search-engine-journal"
+  | "moz";
+export type WidgetGoogleTrendsGeo = "US" | "GB" | "CA" | "AU" | "IN" | "SG" | "JP" | "DE" | "FR" | "BR" | "MX";
+export type WidgetHotSearchLimit = 10 | 20 | 50 | "all";
+export type WidgetTodoPriority = "low" | "medium" | "high";
+export type WidgetTodoSort = "priority-time" | "time" | "created";
+export type WidgetTodoReminderMinutes = 0 | 5 | 15 | 30 | 60;
+
+export interface WidgetTodo {
+  id: string;
+  title: string;
+  date: string;
+  time: string;
+  priority: WidgetTodoPriority;
+  reminderMinutes: WidgetTodoReminderMinutes;
+  completed: boolean;
+}
+
+export interface WidgetWeatherSavedCity {
+  id: string;
+  label: string;
+  labelEn: string;
+  country: string;
+  countryEn: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface WidgetWeatherPreferences {
+  locationId: WidgetWeatherLocationId;
+  customLocation: {
+    name: string;
+    country: string;
+    latitude: number;
+    longitude: number;
+  };
+  pinnedCities?: WidgetWeatherSavedCity[];
+  provider: "open-meteo" | "custom";
+  customEndpoint: string;
+  units: "metric" | "imperial";
+  forecastDays: 0 | 3 | 7;
+  showDetails: boolean;
+}
+
+export interface WidgetCalendarPreferences {
+  view: WidgetCalendarView;
+  weekStartsOn: WidgetWeekStart;
+  holidayRegion: WidgetHolidayRegion;
+  showWeekNumbers: boolean;
+  taskSort: WidgetTodoSort;
+  showCompleted: boolean;
+  showOverdue: boolean;
+  defaultReminderMinutes: WidgetTodoReminderMinutes;
+  todos: WidgetTodo[];
+}
+
+export interface WidgetWorldClockPreferences {
+  clockIds: WidgetWorldClockId[];
+  style: "digital" | "analog";
+  hourCycle: "auto" | "12" | "24";
+  showDate: boolean;
+  showRelativeOffset?: boolean;
+}
+
+export interface WidgetCurrencyPreferences {
+  base: WidgetCurrencyCode;
+  quotes: WidgetCurrencyCode[];
+  provider: "frankfurter" | "custom";
+  customEndpoint: string;
+  defaultAmount?: number;
+}
+
+export interface WidgetHotSearchPreferences {
+  platforms: WidgetHotSearchPlatform[];
+  defaultPlatform: WidgetHotSearchPlatform;
+  itemLimit: WidgetHotSearchLimit;
+  googleTrendsGeo: WidgetGoogleTrendsGeo;
+}
+
+export interface WidgetDisplayOptions {
+  bookmarkStatsShowCoverage: boolean;
+  aiProgressShowUpdatedAt: boolean;
+  bookmarkHealthShowDetails: boolean;
+  recentBookmarkLimit: 3 | 5 | 8;
+  tagLimit: 8 | 12 | 20;
+  focusMinutes: 15 | 25 | 45 | 60;
+  quickNoteMaxLength: 400 | 800 | 1600;
+  dailyQuoteShowSource: boolean;
+  dailyQuoteCollection: "auto" | "chinese" | "global";
+}
 
 export interface WidgetPreferences {
   enabled: boolean;
   activeIds: WidgetId[];
+  sizes: Record<WidgetId, WidgetSize>;
+  weather: WidgetWeatherPreferences;
+  calendar: WidgetCalendarPreferences;
+  worldClock: WidgetWorldClockPreferences;
+  currency: WidgetCurrencyPreferences;
+  hotSearch: WidgetHotSearchPreferences;
+  display: WidgetDisplayOptions;
+  /** Legacy aliases retained in normalized backups for downgrade compatibility. */
   weatherLocationId: WidgetWeatherLocationId;
   currencyBase: WidgetCurrencyCode;
   currencyQuote: WidgetCurrencyCode;
@@ -247,6 +432,7 @@ export interface AppSettings {
   cloudApiBaseUrl: string;
   autoTagNewBookmarks: boolean;
   autoOrganizeBookmarks: boolean;
+  autoDeleteEmptyCategories: boolean;
   includeSummaries: boolean;
   openInNewTab: boolean;
   bookmarkHealth: BookmarkHealthPreferences;

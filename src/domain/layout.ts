@@ -344,6 +344,7 @@ export function moveGroupInWorkspace(
   sourceCategoryId: string,
   targetCategoryId: string,
   overRootItemId?: string,
+  position?: "before" | "after",
 ): boolean {
   const sourceCategory = workspace.categories.find(
     (category) => category.id === sourceCategoryId,
@@ -357,10 +358,17 @@ export function moveGroupInWorkspace(
   if (sourceCategory === targetCategory) {
     const order = getCategoryRootOrder(sourceCategory);
     const from = order.indexOf(groupId);
-    const to = overRootItemId ? order.indexOf(overRootItemId) : order.length - 1;
-    if (from < 0 || to < 0 || from === to) return false;
-    order.splice(from, 1);
-    order.splice(to, 0, groupId);
+    const rawTo = overRootItemId ? order.indexOf(overRootItemId) : order.length - 1;
+    if (from < 0 || rawTo < 0 || from === rawTo) return false;
+    if (!position) {
+      order.splice(from, 1);
+      order.splice(rawTo, 0, groupId);
+    } else {
+      order.splice(from, 1);
+      const targetIndex = overRootItemId ? order.indexOf(overRootItemId) : order.length;
+      if (targetIndex < 0) return false;
+      order.splice(position === "before" ? targetIndex : targetIndex + 1, 0, groupId);
+    }
     sourceCategory.rootOrder = order;
     alignGroupsToRootOrder(sourceCategory);
     workspace.activeCategoryId = targetCategoryId;
@@ -379,8 +387,11 @@ export function moveGroupInWorkspace(
     ? targetOrder.indexOf(overRootItemId)
     : -1;
   targetCategory.groups.push(group);
-  if (targetIndex >= 0) targetOrder.splice(targetIndex, 0, groupId);
-  else targetOrder.push(groupId);
+  if (targetIndex >= 0) {
+    targetOrder.splice(position === "after" ? targetIndex + 1 : targetIndex, 0, groupId);
+  } else {
+    targetOrder.push(groupId);
+  }
   targetCategory.rootOrder = targetOrder;
   alignGroupsToRootOrder(targetCategory);
   workspace.activeCategoryId = targetCategoryId;
@@ -448,6 +459,31 @@ export function visibleCategoriesForDisplay(
         category.title !== UNCATEGORIZED_TITLE) ||
       getCategoryBookmarkIds(category).length > 0,
   );
+}
+
+/** Remove empty user categories, retaining the system inbox for new bookmarks. */
+export function removeEmptyCategories(
+  workspace: WorkspaceLayout,
+): WorkspaceLayout {
+  const categories = workspace.categories.filter(
+    (category) =>
+      category.id === UNCATEGORIZED_CATEGORY_ID ||
+      category.title === UNCATEGORIZED_TITLE ||
+      getCategoryBookmarkIds(category).length > 0,
+  );
+  if (categories.length === workspace.categories.length) return workspace;
+  if (categories.length === 0) categories.push(createUncategorizedCategory());
+  return {
+    ...workspace,
+    categories,
+    activeCategoryId: categories.some(
+      (category) => category.id === workspace.activeCategoryId,
+    )
+      ? workspace.activeCategoryId
+      : (categories.find((category) => getCategoryBookmarkIds(category).length > 0)
+          ?? categories[0]!).id,
+    updatedAt: Date.now(),
+  };
 }
 
 function uniqueGroupTitle(

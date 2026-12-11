@@ -33,6 +33,9 @@ const OUTPUT_FILE_NAMES = {
   tags: "04-tags.png",
   health: "05-health.png",
   settings: "06-settings.png",
+  dashboard: "07-dashboard.png",
+  widgets: "08-widget-center.png",
+  calendar: "09-calendar-settings.png",
 };
 
 const VIEWPORT = { width: 1440, height: 1000, deviceScaleFactor: 2 };
@@ -59,7 +62,7 @@ async function waitStable(page, extraMs = 1200) {
   await sleep(extraMs);
 }
 
-async function openHome(page, providerEndpoint) {
+async function openHome(page, providerEndpoint, { showWidgets = false } = {}) {
   const client = await page.createCDPSession();
   await client.send("Storage.clearDataForOrigin", {
     origin: PREVIEW_ORIGIN,
@@ -69,7 +72,7 @@ async function openHome(page, providerEndpoint) {
 
   // 截图统一关闭小部件面板（ preview 下「多平台热搜」等联网部件会显示 Failed to fetch，
   // 且面板会遮挡书签网格）。widgets.enabled 是产品真实支持的偏好，存于 localStorage。
-  await page.evaluateOnNewDocument((previewProviderEndpoint) => {
+  await page.evaluateOnNewDocument((previewProviderEndpoint, previewShowWidgets) => {
     const key = "smart-new-tab:smartNewTab.settings.v1";
     localStorage.setItem(
       key,
@@ -83,22 +86,24 @@ async function openHome(page, providerEndpoint) {
         },
         includeSummaries: true,
         widgets: {
-          enabled: false,
-          activeIds: ["weather", "calendar"],
+          enabled: previewShowWidgets,
+          activeIds: previewShowWidgets
+            ? ["calendar", "world-clock", "bookmark-stats", "ai-progress", "recent-bookmarks", "focus-timer"]
+            : ["weather", "calendar"],
           weatherLocationId: "shanghai",
           currencyBase: "CNY",
           currencyQuote: "USD",
         },
       }),
     );
-  }, providerEndpoint);
+  }, providerEndpoint, showWidgets);
   await page.goto(PREVIEW_URL, { waitUntil: "networkidle0", timeout: 60_000 });
-  await page.waitForSelector(".bookmark-tile", { timeout: 30_000 });
+  await page.waitForSelector(showWidgets ? ".widget-dashboard" : ".bookmark-tile", { timeout: 30_000 });
   // 等 favicon 预加载进度条消失，避免遮挡画面
   await page
     .waitForSelector(".favicon-load-status", { hidden: true, timeout: 30_000 })
     .catch(() => {});
-  await assertPreviewWorkspace(page);
+  if (!showWidgets) await assertPreviewWorkspace(page);
   await waitStable(page, 2000);
 }
 
@@ -210,6 +215,29 @@ const SHOTS = {
     await sleep(1500);
     await waitStable(page, 800);
   },
+
+  async dashboard(page) {
+    await page.waitForSelector(".widget-dashboard", { timeout: 15_000 });
+    await waitStable(page, 1200);
+  },
+
+  async widgets(page) {
+    await page.click(".settings-button");
+    await page.waitForSelector(".settings-navigation", { timeout: 10_000 });
+    await clickButtonByText(page, ".settings-navigation", "小部件中心");
+    await page.waitForSelector(".widget-library-grid", { timeout: 10_000 });
+    await waitStable(page, 800);
+  },
+
+  async calendar(page) {
+    await page.click(".settings-button");
+    await page.waitForSelector(".settings-navigation", { timeout: 10_000 });
+    await clickButtonByText(page, ".settings-navigation", "小部件中心");
+    await page.waitForSelector(".widget-library-grid", { timeout: 10_000 });
+    await page.click('button[aria-label="设置 日历与待办"]');
+    await page.waitForSelector(".widget-product-dialog", { timeout: 10_000 });
+    await waitStable(page, 800);
+  },
 };
 
 async function startPreviewProvider() {
@@ -283,7 +311,9 @@ async function main() {
       const page = await browser.newPage();
       await page.setViewport(VIEWPORT);
       try {
-        await openHome(page, previewProvider.endpoint);
+        await openHome(page, previewProvider.endpoint, {
+          showWidgets: name === "dashboard",
+        });
         await SHOTS[name](page);
         const file = path.join(OUT_DIR, OUTPUT_FILE_NAMES[name]);
         await page.screenshot({ path: file });

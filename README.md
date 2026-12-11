@@ -107,9 +107,11 @@ npm run dev:extension
 npm run release:local
 ```
 
-版本分为两条相互独立的线：`package.json` 保存 Chrome Web Store 三段正式版本，例如
-`0.0.6`；`development-build.json` 保存自动递增的开发构建号。本地发布 manifest 会显示
-`0.0.6.1` / `0.0.6-dev.1`，但不会消耗或改写正式版本号。
+版本分为两条相互独立的线：`package.json` 保存 Chrome Web Store 三段正式基础版本，例如
+`0.1.1`；`development-build.json` 保存自动递增的开发构建号。本地发布 manifest 会显示
+`0.1.1.1` / `0.1.1-dev.1`，日常改动只递增最后的开发构建号，不会改写 `0.1.1`。
+只有运行 `npm run cws:package` 生成新的正式商店包时，才会把三段版本自动递增
+`+0.0.1`；例如 `0.1.1` 变为 `0.1.2`。正式打包失败会回滚版本文件。
 
 日常开发包固定使用 ID `akbemgeeppcdocpjimlkbhfoambjigej`。如需验证生产 ID
 `hdajgpnnncgdddpjbdggaochnbgpfngl` 的 OAuth、来源白名单或回调地址，请从 Chrome Web

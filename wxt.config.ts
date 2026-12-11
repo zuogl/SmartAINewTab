@@ -32,6 +32,7 @@ export default defineConfig({
       "bookmarks",
       "storage",
       "alarms",
+      "declarativeNetRequestWithHostAccess",
       "favicon",
       "identity",
     ],

@@ -50,6 +50,7 @@ SmartAINewTab 将 Chrome 新标签页变成书签工作台。它以 Chrome 原�
 | `alarms` | 恢复用户启用的 AI 队列、轮播与定期书签体检 | MV3 service worker 会休眠，需要低频定时唤醒；未启用任务时不联网 |
 | `favicon` | 从 Chrome 内部 favicon 服务显示书签图标 | 避免为每个书签长期请求目标网站；不读取 Cookie |
 | `identity` | 用户主动发起 Google 登录时打开 OAuth 流程 | 只请求基本身份，不请求 Gmail、Drive、联系人或日历 |
+| `declarativeNetRequestWithHostAccess` | 安全读取页面 head 元数据 | 仅移除本扩展已获授权 GET 请求响应中的 `Link` 预加载头，防止目标站点的远程脚本/字体预加载污染扩展上下文；不屏蔽、重定向或查看其他请求 |
 | 可选 `https://*/*` / `http://*/*` | Provider、页面 head、favicon、小组件和书签体检 | 运行时按功能申请；单站功能优先请求精确 Origin，完整体检才请求用户确认的更广范围 |
 
 扩展不申请 `cookies`、`history`、`tabs`、`scripting`、`webRequest` 或 content script 权限。
@@ -95,9 +96,10 @@ Limited Use 声明：
 截图不得包含真实邮箱、API Key、Token、恢复密码或私人书签；同时不得把未完成的云同步
 写成已经向所有用户开放。
 
-生产上传 ZIP 必须把 `manifest.json` 放在压缩包根目录，只使用 `package.json` 中的三段
-正式版本，不得包含本地开发或生产 ID 验收使用的固定 `key`、第四段开发构建号或开发
-`version_name`。使用 `npm run cws:package` 生成并核验，不要直接上传
+生产上传 ZIP 必须把 `manifest.json` 放在压缩包根目录。运行 `npm run cws:package` 时，
+命令会先将 `package.json` 与 lockfile 的三段正式补丁版本自动递增 `+0.0.1`，再生成并
+核验上传包；若打包失败，版本文件会自动回滚。上传包不得包含本地开发或生产 ID 验收
+使用的固定 `key`、第四段开发构建号或开发 `version_name`。不要直接上传
 `release/SmartAINewTab-local-extension` 或
 `release/SmartAINewTab-production-id-qa-extension`。
 

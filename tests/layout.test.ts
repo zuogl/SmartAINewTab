@@ -11,6 +11,7 @@ import {
   moveBookmarkRelativeToRootItemInWorkspace,
   moveGroupInWorkspace,
   reconcileWorkspace,
+  removeEmptyCategories,
   visibleCategoriesForDisplay,
 } from "@/domain/layout";
 import type { BookmarkRecord } from "@/domain/types";
@@ -32,6 +33,51 @@ function bookmark(
 }
 
 describe("reversible sidecar layout", () => {
+  it("deletes empty categories including empty groups, but preserves nested bookmarks and the system inbox", () => {
+    const workspace = buildWorkspaceFromBookmarks([
+      bookmark("one", "One", []),
+      bookmark("two", "Two", []),
+    ]);
+    const empty = createCategory("空大类");
+    empty.groups.push(createGroup("空分组"));
+    const nested = createCategory("分组网站");
+    const group = createGroup("网站");
+    nested.groups.push(group);
+    const loose = createCategory("直属网站");
+    workspace.categories.push(empty, nested, loose);
+    moveBookmarkInWorkspace(workspace, "one", nested.id, group.id);
+    moveBookmarkInWorkspace(workspace, "two", loose.id);
+    workspace.activeCategoryId = empty.id;
+    const before = structuredClone(workspace);
+
+    const cleaned = removeEmptyCategories(workspace);
+
+    expect(workspace).toEqual(before);
+    expect(cleaned.categories.map((category) => category.title)).toEqual([
+      "未分类", "分组网站", "直属网站",
+    ]);
+    expect(cleaned.activeCategoryId).toBe(nested.id);
+    expect(cleaned.categories[1]?.groups[0]?.bookmarkIds).toEqual(["one"]);
+    expect(cleaned.categories[2]?.bookmarkIds).toEqual(["two"]);
+    expect(removeEmptyCategories(cleaned)).toBe(cleaned);
+  });
+
+  it("removes a category after its last bookmark is moved out or deleted", () => {
+    const one = bookmark("one", "One", []);
+    const workspace = buildWorkspaceFromBookmarks([one]);
+    const category = createCategory("临时");
+    workspace.categories.push(category);
+    moveBookmarkInWorkspace(workspace, one.id, category.id);
+    expect(removeEmptyCategories(workspace)).toBe(workspace);
+
+    const afterDeletion = removeEmptyCategories(reconcileWorkspace(workspace, []));
+    expect(afterDeletion.categories.map((item) => item.title)).toEqual(["未分类"]);
+    expect(afterDeletion.activeCategoryId).toBe(afterDeletion.categories[0]?.id);
+
+    moveBookmarkInWorkspace(workspace, one.id, workspace.categories[0]!.id);
+    expect(removeEmptyCategories(workspace).categories.map((item) => item.title)).toEqual(["未分类"]);
+  });
+
   it("puts every Chrome bookmark in one unclassified category without mutating bookmarks", () => {
     const bookmarks = [
       bookmark("one", "One", ["书签栏", "工作"]),

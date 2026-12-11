@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   autoTagNewBookmarks: false,
   autoOrganizeBookmarks: true,
+  autoDeleteEmptyCategories: false,
   includeSummaries: false,
   openInNewTab: false,
   bookmarkHealth: DEFAULT_BOOKMARK_HEALTH_PREFERENCES,

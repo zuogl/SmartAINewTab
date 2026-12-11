@@ -29,6 +29,9 @@ npm --prefix website test
 `package.json` 中的 Chrome Web Store 正式版本。外部贡献者不需要为提交 PR 而递增任何
 版本或提交 `release/`、`.output/`、`dist/` 等构建产物。
 
+维护者只有在生成新的商店生产包时才运行 `npm run cws:package`。该命令会将正式补丁版本
+自动递增 `+0.0.1`；若打包失败，版本文件会自动回滚。
+
 ## 提交原则
 
 - 一个 PR 只解决一个清晰问题，说明用户影响、失败模式和验证证据。

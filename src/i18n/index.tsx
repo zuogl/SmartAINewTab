@@ -38,8 +38,10 @@ const EN_MESSAGES = {
     "Connect a Google account and store end-to-end encrypted backups in SmartAINewTab Cloud.",
   "选择、上传并轮播新标签页背景，实时预览最终效果。":
     "Choose, upload, and rotate new-tab backgrounds with a live preview.",
-  "从 13 种预设中选择 2–8 个，并配置首屏顺序与数据偏好。":
-    "Choose 2–8 of 13 widgets and configure their order and data preferences.",
+  "从 13 种预设中选择 2–6 个，并配置首屏顺序与数据偏好。":
+    "Choose 2–6 of 13 widgets and configure their order and data preferences.",
+  "统一中心只管理启用、顺序与尺寸；每个齿轮会打开对应小部件的独立设置。":
+    "The widget center only manages visibility, order, and size. Each gear opens that widget's own settings.",
   "控制首页时间与每日古籍警句，并选择时间的排版样式。":
     "Control the home clock and daily quote, and choose a clock style.",
   "调整界面语言、本地搜索与网址打开方式。":
@@ -57,6 +59,9 @@ const EN_MESSAGES = {
   "始终显示右侧一级分类": "Always show the category rail",
   "关闭后分类栏隐藏，鼠标移动到屏幕最右侧时立即显示":
     "When off, the rail appears only when the pointer reaches the right edge.",
+  "自动删除空大类": "Automatically delete empty categories",
+  "开启并保存后，自动删除没有网站的大类（包括只有空分组的大类）。保留系统“未分类”，不会删除书签。新增空大类前需先关闭此开关。": "After saving, automatically delete categories with no websites, including those containing only empty groups. Keeps Uncategorized and does not delete bookmarks. Turn this off before creating an empty category.",
+  "新增空大类前，请先关闭自动删除空大类。": "Turn off automatic deletion of empty categories before creating an empty category.",
   "显示空的“未分类”分类": "Show an empty Uncategorized category",
   "关闭后，当未分类书签为 0 时隐藏；新增未分类书签后自动显示。":
     "When off, Uncategorized is hidden at zero bookmarks and reappears automatically when a new uncategorized bookmark is added.",
@@ -201,8 +206,8 @@ const EN_MESSAGES = {
   "已显示": "Visible",
   "已隐藏": "Hidden",
   "首屏小部件": "Active widgets",
-  "允许 2–8 个。2–5 个会突出核心组件，6–8 个使用高密度双排布局。":
-    "Choose 2–8. Two to five emphasize key widgets; six to eight use a dense two-row layout.",
+  "允许 2–6 个。2–5 个会突出核心组件，6 个使用均衡双排布局。":
+    "Choose 2–6. Two to five emphasize key widgets; six use a balanced two-row layout.",
   "恢复默认": "Restore defaults",
   "天气城市": "Weather city",
   "默认换算": "Default conversion",
@@ -450,6 +455,7 @@ const EN_MESSAGES = {
   "移动书签到": "Move bookmark to",
   "移动到": "Move to",
   "松开创建分组": "Drop to create a group",
+  "松开放入分组": "Drop into group",
 } as const;
 
 export type TranslationKey = keyof typeof EN_MESSAGES;

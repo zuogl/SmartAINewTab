@@ -9,7 +9,6 @@ import { DEFAULT_SETTINGS } from "@/domain/constants";
 import { normalizeBookmarkHealthPreferences } from "@/domain/bookmarkHealth";
 import { normalizeScreenDisplayPreferences } from "@/domain/timeDisplay";
 import {
-  DEFAULT_WIDGET_PREFERENCES,
   normalizeWidgetPreferences,
 } from "@/domain/widgets";
 import {
@@ -131,6 +130,7 @@ const settingsSchema = z.object({
   cloudApiBaseUrl: z.string().max(20_000),
   autoTagNewBookmarks: z.boolean(),
   autoOrganizeBookmarks: z.boolean().optional().default(true),
+  autoDeleteEmptyCategories: z.boolean().optional().default(false),
   includeSummaries: z.boolean(),
   openInNewTab: z.boolean(),
   bookmarkHealth: z
@@ -184,44 +184,16 @@ const settingsSchema = z.object({
     })
     .optional()
     .default(DEFAULT_SETTINGS.screenDisplay),
+  // Widget settings are version-tolerant by design. The normalizer validates
+  // every known field, bounds arrays, and migrates the legacy flat shape.
   widgets: z
-    .object({
-      enabled: z.boolean(),
-      activeIds: z
-        .array(
-          z.enum([
-            "weather",
-            "calendar",
-            "world-clock",
-            "currency",
-            "hot-search",
-            "bookmark-stats",
-            "ai-progress",
-            "bookmark-health",
-            "recent-bookmarks",
-            "tag-overview",
-            "focus-timer",
-            "quick-note",
-            "daily-quote",
-          ]),
-        )
-        .min(2)
-        .max(8),
-      weatherLocationId: z.enum([
-        "beijing",
-        "shanghai",
-        "shenzhen",
-        "hong-kong",
-        "singapore",
-        "tokyo",
-        "london",
-        "new-york",
-      ]),
-      currencyBase: z.enum(["CNY", "USD", "EUR", "GBP", "JPY", "HKD", "SGD"]),
-      currencyQuote: z.enum(["CNY", "USD", "EUR", "GBP", "JPY", "HKD", "SGD"]),
-    })
+    .unknown()
     .optional()
-    .default(DEFAULT_WIDGET_PREFERENCES),
+    .transform((value) =>
+      normalizeWidgetPreferences(
+        value as Partial<AppSettings["widgets"]> | undefined,
+      ),
+    ),
   background: z
     .object({
       currentAssetId: z.string().max(500),

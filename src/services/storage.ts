@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from "@/domain/constants";
+import { removeEmptyCategories } from "@/domain/layout";
 import { normalizeBookmarkHealthPreferences } from "@/domain/bookmarkHealth";
 import type {
   AppSettings,
@@ -47,8 +48,11 @@ export async function loadWorkspace(): Promise<WorkspaceLayout | undefined> {
 }
 
 export async function saveWorkspace(layout: WorkspaceLayout): Promise<void> {
+  const settings = await getValue<Partial<AppSettings>>(SETTINGS_KEY);
   await setValue(LAYOUT_KEY, {
-    ...layout,
+    ...(settings?.autoDeleteEmptyCategories === true
+      ? removeEmptyCategories(layout)
+      : layout),
     updatedAt: Date.now(),
   });
 }
@@ -137,6 +141,7 @@ export async function loadSettings(): Promise<AppSettings> {
   const settings: AppSettings = {
     ...DEFAULT_SETTINGS,
     ...stored,
+    autoDeleteEmptyCategories: stored?.autoDeleteEmptyCategories === true,
     cloudApiBaseUrl:
       stored?.cloudApiBaseUrl?.trim() || DEFAULT_SETTINGS.cloudApiBaseUrl,
     provider: {

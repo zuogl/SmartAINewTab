@@ -38,9 +38,31 @@ export const CLASSIC_QUOTES: readonly ClassicQuote[] = [
   { text: "不鸣则已，一鸣惊人", source: "《史记·滑稽列传》" },
 ] as const;
 
+export const GLOBAL_QUOTES: readonly ClassicQuote[] = [
+  { text: "The unexamined life is not worth living.", source: "Socrates" },
+  { text: "We are what we repeatedly do.", source: "Will Durant" },
+  { text: "Well begun is half done.", source: "Aristotle" },
+  { text: "Luck is what happens when preparation meets opportunity.", source: "Seneca" },
+  { text: "No wind favors the sailor who has no destined port.", source: "Michel de Montaigne" },
+  { text: "Nothing is so difficult that it cannot be found out by seeking.", source: "Terence" },
+  { text: "Waste no more time arguing what a good person should be. Be one.", source: "Marcus Aurelius" },
+  { text: "The journey of a thousand miles begins with one step.", source: "Lao Tzu" },
+  { text: "Learning never exhausts the mind.", source: "Leonardo da Vinci" },
+  { text: "The future depends on what you do today.", source: "Mahatma Gandhi" },
+  { text: "What we think, we become.", source: "Dhammapada" },
+  { text: "Simplicity is the ultimate sophistication.", source: "Clare Boothe Luce" },
+] as const;
+
 export function classicQuoteForDate(date: Date): ClassicQuote {
   const dayIndex = Math.floor(
     Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000,
   );
   return CLASSIC_QUOTES[((dayIndex % CLASSIC_QUOTES.length) + CLASSIC_QUOTES.length) % CLASSIC_QUOTES.length]!;
+}
+
+export function globalQuoteForDate(date: Date): ClassicQuote {
+  const dayIndex = Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000,
+  );
+  return GLOBAL_QUOTES[((dayIndex % GLOBAL_QUOTES.length) + GLOBAL_QUOTES.length) % GLOBAL_QUOTES.length]!;
 }

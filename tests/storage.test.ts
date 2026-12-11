@@ -3,13 +3,15 @@ import {
   DEFAULT_CLOUD_API_BASE_URL,
   DEFAULT_SETTINGS,
 } from "@/domain/constants";
-import { buildWorkspaceFromBookmarks } from "@/domain/layout";
+import { buildWorkspaceFromBookmarks, createCategory } from "@/domain/layout";
 import {
   clearCommandHistory,
   loadSettings,
+  loadWorkspace,
   recordCommandExecution,
   redoCommandExecution,
   saveSettings,
+  saveWorkspace,
   undoCommandExecution,
 } from "@/services/storage";
 
@@ -100,9 +102,27 @@ describe("cloud endpoint defaults", () => {
       engineId: "baidu",
       language: "system",
       openInNewTab: true,
+      autoDeleteEmptyCategories: false,
       screenDisplay: DEFAULT_SETTINGS.screenDisplay,
       bookmarkHealth: DEFAULT_SETTINGS.bookmarkHealth,
     });
+  });
+
+  it("applies the saved empty-category switch to every workspace save", async () => {
+    const layout = buildWorkspaceFromBookmarks([]);
+    layout.categories.push(createCategory("空大类"));
+    await saveWorkspace(layout);
+    expect((await loadWorkspace())?.categories).toHaveLength(2);
+
+    await saveSettings({ ...DEFAULT_SETTINGS, autoDeleteEmptyCategories: true });
+    expect((await loadSettings()).autoDeleteEmptyCategories).toBe(true);
+    await saveWorkspace(layout);
+    expect((await loadWorkspace())?.categories.map((item) => item.title)).toEqual(["未分类"]);
+    expect(layout.categories).toHaveLength(2);
+
+    await saveSettings({ ...DEFAULT_SETTINGS, autoDeleteEmptyCategories: false });
+    await saveWorkspace(layout);
+    expect((await loadWorkspace())?.categories).toHaveLength(2);
   });
 
   it("migrates legacy time styles while preserving older display switches", async () => {

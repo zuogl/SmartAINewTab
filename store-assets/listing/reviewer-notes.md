@@ -20,6 +20,10 @@ Website access is not granted at install time. The extension requests it only af
 feature that needs network access. Declining the request leaves the new tab page, bookmark display,
 drag-and-drop, local search, and local backup usable.
 
+The `declarativeNetRequestWithHostAccess` permission removes only the `Link` preload response header
+from extension-initiated GET requests to already-authorized sites. This prevents remote preload hints
+from being interpreted in the extension context; it does not affect normal browsing requests.
+
 ## Optional AI
 
 AI features are BYOK. The user chooses a provider, endpoint, model, and API key. The API key is stored

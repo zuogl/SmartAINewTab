@@ -2,9 +2,9 @@ export type CategoryScrollDirection = "previous" | "next";
 
 export interface CategoryBoundaryIntentState {
   direction: CategoryScrollDirection;
-  phase: "waiting" | "confirming";
   lastEventAt: number;
   accumulatedDelta: number;
+  eventCount: number;
 }
 
 export interface CategoryBoundaryIntentResult {
@@ -12,8 +12,8 @@ export interface CategoryBoundaryIntentResult {
   confirmed: boolean;
 }
 
-export const CATEGORY_BOUNDARY_QUIET_MS = 160;
-export const CATEGORY_BOUNDARY_CONFIRM_DELTA = 120;
+export const CATEGORY_BOUNDARY_CONFIRM_DELTA = 240;
+export const CATEGORY_WHEEL_GESTURE_IDLE_MS = 260;
 const CATEGORY_BOUNDARY_RESET_MS = 1_200;
 
 export interface VerticalBounds {
@@ -52,7 +52,6 @@ export function advanceCategoryBoundaryIntent(
   direction: CategoryScrollDirection,
   deltaY: number,
   now: number,
-  quietMs = CATEGORY_BOUNDARY_QUIET_MS,
   confirmDelta = CATEGORY_BOUNDARY_CONFIRM_DELTA,
 ): CategoryBoundaryIntentResult {
   const magnitude = Math.abs(deltaY);
@@ -61,21 +60,14 @@ export function advanceCategoryBoundaryIntent(
     current.direction !== direction ||
     now - current.lastEventAt > CATEGORY_BOUNDARY_RESET_MS;
   if (startsNewIntent) {
-    return {
-      state: {
-        direction,
-        phase: "waiting",
-        lastEventAt: now,
-        accumulatedDelta: 0,
-      },
-      confirmed: false,
+    const state: CategoryBoundaryIntentState = {
+      direction,
+      lastEventAt: now,
+      accumulatedDelta: magnitude,
+      eventCount: 1,
     };
-  }
-
-  const elapsed = now - current.lastEventAt;
-  if (current.phase === "waiting" && elapsed < quietMs) {
     return {
-      state: { ...current, lastEventAt: now },
+      state,
       confirmed: false,
     };
   }
@@ -83,12 +75,12 @@ export function advanceCategoryBoundaryIntent(
   const accumulatedDelta = current.accumulatedDelta + magnitude;
   const state: CategoryBoundaryIntentState = {
     direction,
-    phase: "confirming",
     lastEventAt: now,
     accumulatedDelta,
+    eventCount: current.eventCount + 1,
   };
   return {
     state,
-    confirmed: accumulatedDelta >= confirmDelta,
+    confirmed: state.eventCount >= 2 && accumulatedDelta >= confirmDelta,
   };
 }

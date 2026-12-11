@@ -16,6 +16,7 @@ import {
   createGroup,
   moveBookmarkInWorkspace,
 } from "@/domain/layout";
+import { CATEGORY_WHEEL_GESTURE_IDLE_MS } from "@/domain/categoryScroll";
 import {
   CATEGORY_ICON_VALUES,
   type BookmarkRecord,
@@ -128,6 +129,7 @@ describe("App cross-category content", () => {
         1,
       ),
     );
+    expect(container.querySelector(".app-shell")).toHaveClass("has-home-time");
     expect(
       screen.queryByRole("button", { name: "搜索" }),
     ).not.toBeInTheDocument();
@@ -167,8 +169,8 @@ describe("App cross-category content", () => {
     now.mockReturnValue(1_050);
     fireEvent.wheel(viewport, { deltaY: 80 });
     expect(initialRailButton).toHaveAttribute("aria-current", "true");
-    now.mockReturnValue(1_250);
-    fireEvent.wheel(viewport, { deltaY: 120 });
+    now.mockReturnValue(1_100);
+    fireEvent.wheel(viewport, { deltaY: 40 });
 
     await waitFor(() => {
       expect(targetRailButton).toHaveAttribute("aria-current", "true");
@@ -283,6 +285,102 @@ describe("App cross-category content", () => {
     expect(within(editor).getByDisplayValue("工具")).toBeInTheDocument();
   });
 
+  it("limits one wheel gesture to one category and always reveals the first row", async () => {
+    const workspace = buildWorkspaceFromBookmarks(bookmarks);
+    const tools = createCategory(
+      "工具",
+      workspace.categories.map((category) => category.icon),
+    );
+    const learning = createCategory(
+      "学习",
+      [...workspace.categories, tools].map((category) => category.icon),
+    );
+    workspace.categories.push(tools, learning);
+    workspace.activeCategoryId = workspace.categories[0]!.id;
+    await saveWorkspace(workspace);
+
+    const { container } = render(createElement(App, { runtime }));
+    await screen.findByLabelText("未分类书签与分组");
+    const viewport = container.querySelector<HTMLElement>(
+      ".workspace-scroll-region",
+    )!;
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(bounds(0, 900));
+    const initialSection = container.querySelector<HTMLElement>(
+      "[data-category-section]",
+    )!;
+    vi.spyOn(initialSection, "getBoundingClientRect").mockReturnValue(
+      bounds(-500, 899),
+    );
+    viewport.scrollTop = 560;
+
+    fireEvent.wheel(viewport, { deltaY: 120 });
+    fireEvent.wheel(viewport, { deltaY: 120 });
+    await screen.findByLabelText("工具书签与分组");
+    await waitFor(() => expect(viewport.scrollTop).toBe(0));
+
+    const toolsButton = container.querySelector<HTMLButtonElement>(
+      `[data-rail-category-id="${tools.id}"]`,
+    )!;
+    const learningButton = container.querySelector<HTMLButtonElement>(
+      `[data-rail-category-id="${learning.id}"]`,
+    )!;
+    expect(toolsButton).toHaveAttribute("aria-current", "true");
+
+    const momentumEvent = new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      deltaY: 480,
+    });
+    fireEvent(viewport, momentumEvent);
+    expect(momentumEvent.defaultPrevented).toBe(true);
+    for (const deltaY of [420, 320, 180]) {
+      fireEvent.wheel(viewport, { deltaY });
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    expect(toolsButton).toHaveAttribute("aria-current", "true");
+    expect(learningButton).not.toHaveAttribute("aria-current");
+    expect(screen.queryByLabelText("学习书签与分组")).not.toBeInTheDocument();
+
+    await new Promise((resolve) =>
+      window.setTimeout(resolve, CATEGORY_WHEEL_GESTURE_IDLE_MS + 20),
+    );
+    const toolsSection = container.querySelector<HTMLElement>(
+      "[data-category-section]",
+    )!;
+    vi.spyOn(toolsSection, "getBoundingClientRect").mockReturnValue(
+      bounds(-400, 899),
+    );
+    viewport.scrollTop = 480;
+    fireEvent.wheel(viewport, { deltaY: 120 });
+    fireEvent.wheel(viewport, { deltaY: 120 });
+    await screen.findByLabelText("学习书签与分组");
+    await waitFor(() => expect(viewport.scrollTop).toBe(0));
+    expect(learningButton).toHaveAttribute("aria-current", "true");
+
+    await new Promise((resolve) =>
+      window.setTimeout(resolve, CATEGORY_WHEEL_GESTURE_IDLE_MS + 20),
+    );
+    const learningSection = container.querySelector<HTMLElement>(
+      "[data-category-section]",
+    )!;
+    vi.spyOn(learningSection, "getBoundingClientRect").mockReturnValue(
+      bounds(0, 900),
+    );
+    viewport.scrollTop = 360;
+    const scrollIntoView = vi.mocked(HTMLElement.prototype.scrollIntoView);
+    scrollIntoView.mockClear();
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    await screen.findByLabelText("工具书签与分组");
+    await waitFor(() => {
+      expect(viewport.scrollTop).toBe(0);
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: "auto",
+        block: "start",
+      });
+    });
+  });
+
   it("marks the category rail for right-edge reveal when it is not pinned", async () => {
     await saveSettings({
       ...CATEGORY_TEST_SETTINGS,
@@ -341,6 +439,94 @@ describe("App cross-category content", () => {
     await screen.findByLabelText("未分类书签与分组");
     expect(container.querySelector(".widget-dashboard")).toBeNull();
     expect(categoryButton).toHaveAttribute("aria-current", "true");
+
+    await new Promise((resolve) => window.setTimeout(resolve, 280));
+    const firstCategory = container.querySelector<HTMLElement>(
+      "[data-category-section]",
+    )!;
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(bounds(0, 900));
+    vi.spyOn(firstCategory, "getBoundingClientRect").mockReturnValue(
+      bounds(0, 900),
+    );
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    expect(container.querySelector(".widget-dashboard")).toBeNull();
+    now.mockReturnValue(1_050);
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    await screen.findByLabelText("首屏小部件");
+    expect(widgetButton).toHaveAttribute("aria-current", "true");
+    expect(container.querySelector("[data-category-section]")).toBeNull();
+    now.mockRestore();
+  });
+
+  it("keeps wheel gestures inside the hot-search list instead of switching to bookmarks", async () => {
+    await saveSettings({
+      ...DEFAULT_SETTINGS,
+      widgets: {
+        ...DEFAULT_SETTINGS.widgets,
+        enabled: true,
+        activeIds: ["hot-search"],
+        hotSearch: {
+          ...DEFAULT_SETTINGS.widgets.hotSearch,
+          defaultPlatform: "dev-community",
+          platforms: ["dev-community"],
+          itemLimit: 20,
+        },
+      },
+    });
+    await saveWorkspace(buildWorkspaceFromBookmarks(bookmarks));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(
+      Array.from({ length: 20 }, (_, index) => ({
+        id: index + 1,
+        title: `DEV item ${index + 1}`,
+        url: `https://dev.to/example/${index + 1}`,
+      })),
+    )));
+
+    const { container } = render(createElement(App, { runtime }));
+    const list = await screen.findByRole("list", { name: "热搜榜单" });
+    fireEvent.wheel(list, { deltaY: 120 });
+
+    expect(container.querySelector(".widget-dashboard")).toBeInTheDocument();
+    expect(container.querySelector("[data-category-section]")).toBeNull();
+  });
+
+  it("keeps wheel gestures inside scrollable currency results instead of switching to bookmarks", async () => {
+    await saveSettings({
+      ...DEFAULT_SETTINGS,
+      widgets: {
+        ...DEFAULT_SETTINGS.widgets,
+        enabled: true,
+        activeIds: ["currency", "world-clock"],
+        currency: {
+          ...DEFAULT_SETTINGS.widgets.currency,
+          base: "CNY",
+          quotes: ["SGD", "SEK", "EUR", "GBP", "INR", "JPY"],
+        },
+      },
+    });
+    await saveWorkspace(buildWorkspaceFromBookmarks(bookmarks));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json([
+          { date: "2026-12-11", base: "CNY", quote: "SGD", rate: 0.1938 },
+          { date: "2026-12-11", base: "CNY", quote: "SEK", rate: 1.5555 },
+          { date: "2026-12-11", base: "CNY", quote: "EUR", rate: 0.138 },
+          { date: "2026-12-11", base: "CNY", quote: "GBP", rate: 0.1151 },
+          { date: "2026-12-11", base: "CNY", quote: "INR", rate: 11.78 },
+          { date: "2026-12-11", base: "CNY", quote: "JPY", rate: 21.12 },
+        ]),
+      ),
+    );
+
+    const { container } = render(createElement(App, { runtime }));
+    const results = await screen.findByLabelText("目标货币");
+    expect(results).toHaveAttribute("data-scrollable", "true");
+    fireEvent.wheel(results, { deltaY: 120 });
+
+    expect(container.querySelector(".widget-dashboard")).toBeInTheDocument();
+    expect(container.querySelector("[data-category-section]")).toBeNull();
   });
 
   it("renders groups and loose bookmarks in one mixed draggable order", async () => {
