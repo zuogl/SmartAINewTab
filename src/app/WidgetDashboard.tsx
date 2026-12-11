@@ -7,7 +7,6 @@ import {
   CaretLeft,
   CaretRight,
   Check,
-  ClockClockwise,
   Cloud,
   CloudFog,
   CloudLightning,
@@ -16,9 +15,7 @@ import {
   CloudSun,
   Copy,
   DotsSixVertical,
-  Drop,
   GearSix,
-  Layout,
   MagnifyingGlass,
   MapPin,
   MoonStars,
@@ -30,11 +27,9 @@ import {
   ShieldCheck,
   Stop,
   Sun,
-  Thermometer,
   Trash,
   WarningCircle,
   WifiSlash,
-  Wind,
   X,
 } from "@phosphor-icons/react";
 import {
@@ -81,7 +76,6 @@ import {
 } from "@/domain/bookmarkHealth";
 import { loadBookmarkHealthRecords } from "@/services/bookmarkHealth";
 import {
-  computeBalancedWidgetSizes,
   getRegionalHoliday,
   GOOGLE_TRENDS_REGIONS,
   HOT_SEARCH_PLATFORMS,
@@ -193,13 +187,6 @@ export function WidgetDashboard({
       sizes: { ...preferences.sizes, [id]: next },
     });
   }
-  function applyBalancedLayout() {
-    const balanced = computeBalancedWidgetSizes(activeIds);
-    onPreferencesChange({
-      ...preferences,
-      sizes: { ...preferences.sizes, ...balanced },
-    });
-  }
   return (
     <section
       className={`widget-dashboard widget-count-${activeIds.length}`}
@@ -208,27 +195,14 @@ export function WidgetDashboard({
       <header className="widget-dashboard-heading">
         <div>
           <strong>{t("今日面板")}</strong>
-          <span>
-            {t("{count} 个小部件 · 向下滚动查看大分类", {
-              count: activeIds.length,
-            })}
-          </span>
         </div>
         <div className="widget-dashboard-heading-actions">
-          <button
-            type="button"
-            className="widget-balance-button"
-            onClick={applyBalancedLayout}
-            title={localize("自动按当前数量对齐 12 列网格，消除空缺", "Auto-balance widget sizes to fill rows cleanly")}
-          >
-            <Layout size={15} /> {localize("均衡排版", "Auto-fit")}
-          </button>
           <button
             type="button"
             onClick={onManage}
             aria-label={t("管理小部件")}
           >
-            <GearSix size={16} /> {t("管理")}
+            <GearSix size={15} /> {t("管理")}
           </button>
         </div>
       </header>
@@ -238,20 +212,21 @@ export function WidgetDashboard({
         {activeIds.map((id) => {
           const definition = definitions.get(id);
           if (!definition) return null;
+          const span = gridSpans[id] ?? 4;
           return (
             <SortableWidget
               key={id}
               id={id}
               size={preferences.sizes[id]}
-              span={gridSpans[id] ?? 4}
+              span={span}
               title={localize(definition.title, definition.titleEn)}
-              remote={definition.dataSource === "remote"}
               onCycleSize={() => cycleSize(id)}
               onManage={() => onManageWidget(id)}
             >
               <WidgetBody
                   id={id}
                   size={preferences.sizes[id]}
+                  span={span}
                   preferences={preferences}
                   healthPreferences={healthPreferences}
                   now={now}
@@ -449,7 +424,6 @@ function SortableWidget({
   size,
   span,
   title,
-  remote,
   onCycleSize,
   onManage,
   children,
@@ -458,12 +432,11 @@ function SortableWidget({
   size: WidgetSize;
   span: WidgetGridSpan;
   title: string;
-  remote: boolean;
   onCycleSize(): void;
   onManage(): void;
   children: ReactNode;
 }) {
-  const { t, localize } = useI18n();
+  const { localize } = useI18n();
   const {
     attributes,
     listeners,
@@ -472,12 +445,6 @@ function SortableWidget({
     transition,
     isDragging,
   } = useSortable({ id });
-  const sizeBadge =
-    size === "compact"
-      ? localize("小", "S")
-      : size === "medium"
-        ? localize("中", "M")
-        : localize("大", "L");
   return (
     <article
       ref={setNodeRef}
@@ -499,21 +466,18 @@ function SortableWidget({
           {...attributes}
           {...listeners}
         >
-          <DotsSixVertical size={17} />
+          <DotsSixVertical size={15} />
         </button>
-        <span className="home-widget-icon"><WidgetIcon id={id} size={18} /></span>
+        <span className="home-widget-icon"><WidgetIcon id={id} size={16} /></span>
         <strong>{title}</strong>
-        {remote && <small className="home-widget-live-badge">{t("实时")}</small>}
         <span className="home-widget-actions">
           <button
             type="button"
-            className="widget-size-pill-button"
             onClick={onCycleSize}
-            title={localize("点击切换卡片尺寸（小 / 中 / 大）", "Cycle widget size (S / M / L)")}
+            title={localize("切换卡片尺寸（小 / 中 / 大）", "Cycle widget size (S / M / L)")}
             aria-label={`${localize("切换尺寸", "Resize")} ${title}`}
           >
-            <span>{sizeBadge}</span>
-            <ArrowsOut size={13} />
+            <ArrowsOut size={14} />
           </button>
           <button
             type="button"
@@ -533,6 +497,7 @@ function SortableWidget({
 function WidgetBody({
   id,
   size,
+  span = 6,
   preferences,
   healthPreferences,
   now,
@@ -549,6 +514,7 @@ function WidgetBody({
 }: {
   id: WidgetId;
   size: WidgetSize;
+  span?: WidgetGridSpan;
   preferences: WidgetPreferences;
   healthPreferences: BookmarkHealthPreferences;
   now: Date;
@@ -563,11 +529,12 @@ function WidgetBody({
   preview?: boolean;
   previewScenario?: WidgetPreviewScenario;
 }) {
+  const effectiveSize: WidgetSize = size === "compact" && span >= 6 ? "medium" : size;
   switch (id) {
     case "weather":
       return (
         <WeatherWidget
-          size={size}
+          size={effectiveSize}
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
           preview={preview}
@@ -576,11 +543,11 @@ function WidgetBody({
     case "calendar":
       return <CalendarWidget size={size} now={now} preferences={preferences} onPreferencesChange={onPreferencesChange} preview={preview} previewScenario={previewScenario} />;
     case "world-clock":
-      return <WorldClockWidget size={size} now={now} preferences={preferences} />;
+      return <WorldClockWidget size={effectiveSize} now={now} preferences={preferences} />;
     case "currency":
       return (
         <CurrencyWidget
-          size={size}
+          size={effectiveSize}
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
           preview={preview}
@@ -589,7 +556,7 @@ function WidgetBody({
     case "hot-search":
       return (
         <HotSearchWidget
-          size={size}
+          size={effectiveSize}
           preferences={preferences}
           onPreferencesChange={onPreferencesChange}
           onOpen={onOpen}
@@ -959,20 +926,12 @@ function WeatherWidget({
   ]);
 
   const todaySummary = forecast?.days[0];
+  const visibleDayLimit = size === "large"
+    ? Math.min(7, preferences.weather.forecastDays)
+    : Math.min(5, preferences.weather.forecastDays);
   const upcomingDays = forecast
-    ? forecast.days.slice(1, preferences.weather.forecastDays + 1)
+    ? forecast.days.slice(1, visibleDayLimit + 1)
     : [];
-  const tempRange = upcomingDays.length > 0
-    ? {
-        min: Math.min(...upcomingDays.map((item) => item.low)),
-        max: Math.max(...upcomingDays.map((item) => item.high)),
-      }
-    : undefined;
-  const hourlySlots = useMemo(() => {
-    if (!forecast?.hours || forecast.hours.length === 0) return [];
-    const sampled = forecast.hours.filter((_, index) => index % 3 === 0).slice(0, 6);
-    return sampled;
-  }, [forecast?.hours]);
 
   if (loading && !forecast) return <WidgetLoading label={t("正在获取天气…")} />;
   if (error && !forecast) return <WidgetError message={error} onRetry={authorizeAndReload} />;
@@ -980,39 +939,6 @@ function WeatherWidget({
 
   return (
     <div className="weather-widget widget-body">
-      <div className="weather-topbar">
-        <button
-          type="button"
-          className={`weather-city-pill${pickerOpen ? " is-open" : ""}`}
-          onClick={() => setPickerOpen((open) => !open)}
-          aria-expanded={pickerOpen}
-          aria-label={localize("切换或搜索城市", "Switch or search city")}
-        >
-          <MapPin size={13} weight="fill" />
-          <span>{localize(location.label, location.labelEn)}</span>
-        </button>
-        <div className="weather-quick-actions">
-          <button
-            type="button"
-            className="weather-unit-toggle"
-            onClick={toggleUnits}
-            aria-label={localize("切换温度单位", "Toggle temperature unit")}
-            title={localize("切换 °C / °F", "Toggle °C / °F")}
-          >
-            {preferences.weather.units === "metric" ? "°C" : "°F"}
-          </button>
-          <button
-            type="button"
-            className={`widget-mini-refresh${loading ? " is-spinning" : ""}`}
-            onClick={() => void authorizeAndReload()}
-            aria-label={localize("刷新天气", "Refresh weather")}
-            title={localize("刷新天气", "Refresh weather")}
-          >
-            <ArrowClockwise size={13} />
-          </button>
-        </div>
-      </div>
-
       {pickerOpen && (
         <div className="weather-city-drawer" role="region" aria-label={localize("城市切换", "City switcher")}>
           <form className="weather-city-search-form" onSubmit={(event) => void handleCitySearch(event)}>
@@ -1116,83 +1042,82 @@ function WeatherWidget({
         </div>
       )}
 
-      <div className="weather-current">
-        <span className={`weather-symbol ${weatherToneClass(forecast.code)}`} aria-hidden="true">
-          <WeatherGlyph code={forecast.code} size={size === "large" ? 44 : 34} />
-        </span>
-        <div className="weather-current-main">
-          <div className="weather-temp-row">
-            <strong>{Math.round(forecast.temperature)}{forecast.temperatureUnit}</strong>
+      <div className="weather-hero">
+        <div className="weather-hero-left">
+          <span className={`weather-symbol ${weatherToneClass(forecast.code)}`} aria-hidden="true">
+            <WeatherGlyph code={forecast.code} size={size === "large" ? 48 : 40} />
+          </span>
+          <strong className="weather-temp-value">
+            {Math.round(forecast.temperature)}{forecast.temperatureUnit}
+          </strong>
+        </div>
+
+        <div className="weather-hero-right">
+          <div className="weather-hero-controls">
+            <button
+              type="button"
+              className={`weather-city-link${pickerOpen ? " is-open" : ""}`}
+              onClick={() => setPickerOpen((open) => !open)}
+              aria-expanded={pickerOpen}
+              aria-label={localize("切换或搜索城市", "Switch or search city")}
+            >
+              <MapPin size={12} weight="fill" />
+              <span>{localize(location.label, location.labelEn)}</span>
+            </button>
+            <button
+              type="button"
+              className="weather-unit-link"
+              onClick={toggleUnits}
+              aria-label={localize("切换温度单位", "Toggle temperature unit")}
+              title={localize("切换 °C / °F", "Toggle °C / °F")}
+            >
+              {preferences.weather.units === "metric" ? "°C" : "°F"}
+            </button>
+            <button
+              type="button"
+              className={`widget-ghost-icon${loading ? " is-spinning" : ""}`}
+              onClick={() => void authorizeAndReload()}
+              aria-label={localize("刷新天气", "Refresh weather")}
+              title={localize("刷新天气", "Refresh weather")}
+            >
+              <ArrowClockwise size={12} />
+            </button>
+          </div>
+          <div className="weather-hero-summary">
+            <span>{weatherLabel(forecast.code, locale)}</span>
             {todaySummary && (
               <span className="weather-hi-lo" aria-label={localize("今日最高与最低温", "Today high and low")}>
                 ↑{Math.round(todaySummary.high)}° ↓{Math.round(todaySummary.low)}°
               </span>
             )}
           </div>
-          <span className="weather-condition-line">
-            {weatherLabel(forecast.code, locale)}
-            {todaySummary && todaySummary.precipitationProbability >= 20
-              ? ` · ${localize("降水", "Rain")} ${Math.round(todaySummary.precipitationProbability)}%`
-              : ""}
-          </span>
+          {preferences.weather.showDetails && (
+            <div className="weather-inline-metrics">
+              <span>{localize("体感", "Feels")} {Math.round(forecast.apparentTemperature)}{forecast.temperatureUnit}</span>
+              <span>{t("湿度 {value}%", { value: Math.round(forecast.humidity) })}</span>
+              <span>{Math.round(forecast.windSpeed)} {forecast.windSpeedUnit}</span>
+            </div>
+          )}
         </div>
       </div>
 
-      {preferences.weather.showDetails && (
-        <div className="weather-metrics">
-          <span>
-            <Thermometer size={12} />
-            {localize("体感", "Feels like")} {Math.round(forecast.apparentTemperature)}{forecast.temperatureUnit}
-          </span>
-          <span>
-            <Drop size={12} />
-            {t("湿度 {value}%", { value: Math.round(forecast.humidity) })}
-          </span>
-          <span>
-            <Wind size={12} />
-            {Math.round(forecast.windSpeed)} {forecast.windSpeedUnit}
-          </span>
-        </div>
-      )}
-
-      {size !== "compact" && hourlySlots.length > 0 && (
-        <div className="weather-hourly-strip" aria-label={localize("逐小时趋势", "Hourly trend")}>
-          {hourlySlots.map((slot) => (
-            <div key={slot.time} className="weather-hour-cell">
-              <small>{slot.time.slice(11, 16)}</small>
-              <span className={`weather-mini-glyph ${weatherToneClass(slot.code)}`}>
-                <WeatherGlyph code={slot.code} size={15} />
+      {preferences.weather.forecastDays > 0 && upcomingDays.length > 0 && (
+        <div
+          className="weather-days"
+          style={{ gridTemplateColumns: `repeat(${upcomingDays.length}, minmax(0, 1fr))` }}
+        >
+          {upcomingDays.map((day) => (
+            <div key={day.date} className="weather-day-col">
+              <small>{weekdayShort(day.date, locale)}</small>
+              <span className={`weather-day-glyph ${weatherToneClass(day.code)}`}>
+                <WeatherGlyph code={day.code} size={19} />
               </span>
-              <strong>{Math.round(slot.temperature)}°</strong>
+              <span className="weather-day-temps">
+                <b>{Math.round(day.high)}°</b>
+                <em>{Math.round(day.low)}°</em>
+              </span>
             </div>
           ))}
-        </div>
-      )}
-
-      {preferences.weather.forecastDays > 0 && upcomingDays.length > 0 && (
-        <div className="weather-days">
-          {upcomingDays.map((day) => {
-            const span = Math.max(1, (tempRange?.max ?? day.high) - (tempRange?.min ?? day.low));
-            const leftPct = Math.round(((day.low - (tempRange?.min ?? day.low)) / span) * 100);
-            const widthPct = Math.max(18, Math.round(((day.high - day.low) / span) * 100));
-            return (
-              <span key={day.date} className="weather-day-card">
-                <small>{weekdayShort(day.date, locale)}</small>
-                <b className={`weather-day-glyph ${weatherToneClass(day.code)}`}>
-                  <WeatherGlyph code={day.code} size={18} />
-                </b>
-                <em className="weather-day-temps">
-                  {Math.round(day.high)}° / {Math.round(day.low)}°
-                </em>
-                <span className="weather-range-track" aria-hidden="true">
-                  <i style={{ left: `${leftPct}%`, width: `${Math.min(100 - leftPct, widthPct)}%` }} />
-                </span>
-                {day.precipitationProbability >= 30 && (
-                  <small className="weather-day-rain">{Math.round(day.precipitationProbability)}%</small>
-                )}
-              </span>
-            );
-          })}
         </div>
       )}
     </div>
@@ -1675,8 +1600,6 @@ function WorldClockWidget({
   preferences: WidgetPreferences;
 }) {
   const { locale, localize } = useI18n();
-  const [scrubberOpen, setScrubberOpen] = useState(false);
-  const [offsetMinutes, setOffsetMinutes] = useState(0);
   const [copiedId, setCopiedId] = useState<string>();
   const clocks = preferences.worldClock.clockIds
     .map((id) => WORLD_CLOCKS.find((clock) => clock.id === id))
@@ -1685,10 +1608,6 @@ function WorldClockWidget({
     ? undefined
     : preferences.worldClock.hourCycle === "12";
   const showRelative = preferences.worldClock.showRelativeOffset ?? true;
-  const effectiveNow = useMemo(
-    () => (offsetMinutes === 0 ? now : new Date(now.getTime() + offsetMinutes * 60_000)),
-    [now, offsetMinutes],
-  );
   const localZone = useMemo(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone,
     [],
@@ -1706,107 +1625,49 @@ function WorldClockWidget({
 
   return (
     <div
-      className={`world-clock-shell widget-body${offsetMinutes !== 0 ? " is-scrubbing" : ""}`}
+      className={`world-clock-widget widget-body is-${preferences.worldClock.style}`}
+      data-clock-count={clocks.length}
+      data-scrollable={clocks.length > 6 ? "true" : undefined}
     >
-      <div className="world-clock-toolbar">
-        <button
-          type="button"
-          className={`world-clock-scrub-toggle${scrubberOpen || offsetMinutes !== 0 ? " is-active" : ""}`}
-          onClick={() => setScrubberOpen((open) => !open)}
-          aria-expanded={scrubberOpen}
-          aria-label={localize("时差推演", "Time shift converter")}
-        >
-          <ClockClockwise size={13} />
-          <span>
-            {offsetMinutes === 0
-              ? localize("时差推演", "Time shift")
-              : `${offsetMinutes > 0 ? "+" : ""}${formatHoursDelta(offsetMinutes / 60)}`}
-          </span>
-        </button>
-        {offsetMinutes !== 0 && (
+      {clocks.map((clock) => {
+        const time = new Intl.DateTimeFormat(locale, {
+          timeZone: clock.zone,
+          hour: "2-digit",
+          minute: "2-digit",
+          second: size === "large" ? "2-digit" : undefined,
+          hour12,
+        }).format(now);
+        const day = new Intl.DateTimeFormat(locale, {
+          timeZone: clock.zone,
+          weekday: "short",
+          month: "numeric",
+          day: "numeric",
+        }).format(now);
+        const { hour: cityHour } = clockTimeParts(now, clock.zone);
+        const isDaytime = cityHour >= 6 && cityHour < 18;
+        const relativeLabel = showRelative
+          ? formatTimezoneRelativeLabel(now, clock.zone, localZone, locale)
+          : undefined;
+        const angles = clockHandAngles(now, clock.zone);
+        const isCopied = copiedId === clock.id;
+        return (
           <button
             type="button"
-            className="world-clock-reset-btn"
-            onClick={() => setOffsetMinutes(0)}
+            key={clock.id}
+            className={`world-clock-card ${isDaytime ? "is-day" : "is-night"}${isCopied ? " is-copied" : ""}`}
+            onClick={() => copyClockTime(clock, time, day)}
+            title={localize("点击复制该城市时间", "Click to copy city time")}
           >
-            {localize("回到现在", "Now")}
-          </button>
-        )}
-      </div>
-
-      {scrubberOpen && (
-        <div className="world-clock-scrubber" role="region" aria-label={localize("时差推演滑块", "Time shift slider")}>
-          <button
-            type="button"
-            aria-label={localize("减少 1 小时", "Minus 1 hour")}
-            onClick={() => setOffsetMinutes((value) => Math.max(-720, value - 60))}
-          >
-            -1h
-          </button>
-          <input
-            type="range"
-            min={-720}
-            max={720}
-            step={30}
-            value={offsetMinutes}
-            aria-label={localize("调整偏移小时", "Adjust hour offset")}
-            onChange={(event) => setOffsetMinutes(Number(event.target.value))}
-          />
-          <button
-            type="button"
-            aria-label={localize("增加 1 小时", "Plus 1 hour")}
-            onClick={() => setOffsetMinutes((value) => Math.min(720, value + 60))}
-          >
-            +1h
-          </button>
-        </div>
-      )}
-
-      <div
-        className={`world-clock-widget is-${preferences.worldClock.style}`}
-        data-clock-count={clocks.length}
-      >
-        {clocks.map((clock) => {
-          const time = new Intl.DateTimeFormat(locale, {
-            timeZone: clock.zone,
-            hour: "2-digit",
-            minute: "2-digit",
-            second: size === "large" && offsetMinutes === 0 ? "2-digit" : undefined,
-            hour12,
-          }).format(effectiveNow);
-          const day = new Intl.DateTimeFormat(locale, {
-            timeZone: clock.zone,
-            weekday: "short",
-            month: "numeric",
-            day: "numeric",
-          }).format(effectiveNow);
-          const { hour: cityHour } = clockTimeParts(effectiveNow, clock.zone);
-          const isDaytime = cityHour >= 6 && cityHour < 18;
-          const relativeLabel = showRelative
-            ? formatTimezoneRelativeLabel(effectiveNow, clock.zone, localZone, locale)
-            : undefined;
-          const angles = clockHandAngles(effectiveNow, clock.zone);
-          const isCopied = copiedId === clock.id;
-          return (
-            <button
-              type="button"
-              key={clock.id}
-              className={`world-clock-card ${isDaytime ? "is-day" : "is-night"}${isCopied ? " is-copied" : ""}`}
-              onClick={() => copyClockTime(clock, time, day)}
-              title={localize("点击复制该城市时间", "Click to copy city time")}
-            >
-              <div className="world-clock-card-head">
+            {preferences.worldClock.style === "analog" ? (
+              <>
                 <span className="world-clock-city">
-                  <b>{clock.flag}</b>
                   <em>{localize(clock.city, clock.cityEn)}</em>
+                  {showRelative && (
+                    <span className="world-clock-phase" aria-hidden="true">
+                      {isDaytime ? <Sun size={12} weight="fill" /> : <MoonStars size={12} weight="fill" />}
+                    </span>
+                  )}
                 </span>
-                {showRelative && (
-                  <span className="world-clock-phase" aria-hidden="true">
-                    {isDaytime ? <Sun size={12} weight="fill" /> : <MoonStars size={12} weight="fill" />}
-                  </span>
-                )}
-              </div>
-              {preferences.worldClock.style === "analog" ? (
                 <div className="world-clock-analog-body">
                   <span className="analog-clock" aria-label={time}>
                     <i className="analog-hour" style={{ transform: `rotate(${angles.hour}deg)` }} />
@@ -1815,27 +1676,50 @@ function WorldClockWidget({
                   </span>
                   <strong className="world-clock-analog-digital">{time}</strong>
                 </div>
-              ) : (
-                <strong className="world-clock-time">{time}</strong>
-              )}
-              {(preferences.worldClock.showDate || relativeLabel || isCopied) && (
-                <small className="world-clock-meta">
-                  {isCopied ? (
-                    <span className="world-clock-copied">
-                      <Check size={11} weight="bold" /> {localize("已复制", "Copied")}
-                    </span>
-                  ) : (
-                    <>
-                      {relativeLabel && <span className="world-clock-offset">{relativeLabel}</span>}
-                      {preferences.worldClock.showDate && <span>{day}</span>}
-                    </>
+                {(relativeLabel || isCopied) && (
+                  <small className="world-clock-meta">
+                    {isCopied ? (
+                      <span className="world-clock-copied">
+                        <Check size={11} weight="bold" /> {localize("已复制", "Copied")}
+                      </span>
+                    ) : (
+                      <span className="world-clock-offset">{relativeLabel}</span>
+                    )}
+                  </small>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="world-clock-info">
+                  <span className="world-clock-city">
+                    <em>{localize(clock.city, clock.cityEn)}</em>
+                    {showRelative && (
+                      <span className="world-clock-phase" aria-hidden="true">
+                        {isDaytime ? <Sun size={12} weight="fill" /> : <MoonStars size={12} weight="fill" />}
+                      </span>
+                    )}
+                  </span>
+                  {(preferences.worldClock.showDate || relativeLabel || isCopied) && (
+                    <small className="world-clock-meta">
+                      {isCopied ? (
+                        <span className="world-clock-copied">
+                          <Check size={11} weight="bold" /> {localize("已复制", "Copied")}
+                        </span>
+                      ) : (
+                        <>
+                          {relativeLabel && <span className="world-clock-offset">{relativeLabel}</span>}
+                          {preferences.worldClock.showDate && <span>{day}</span>}
+                        </>
+                      )}
+                    </small>
                   )}
-                </small>
-              )}
-            </button>
-          );
-        })}
-      </div>
+                </div>
+                <strong className="world-clock-time">{time}</strong>
+              </>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -1996,25 +1880,9 @@ function CurrencyWidget({
         })()
       : amount;
 
-  const quickPresets = [
-    { label: "1", value: "1" },
-    { label: "100", value: "100" },
-    { label: "1k", value: "1000" },
-    { label: locale === "zh-CN" || locale === "zh-TW" ? "1万" : "10k", value: "10000" },
-  ];
-
   return (
     <div className="currency-widget widget-body">
-      <div className="currency-row">
-        <span className="currency-base-symbol" aria-hidden="true">
-          {baseInfo?.symbol ?? base}
-        </span>
-        <input
-          aria-label={t("换算金额")}
-          inputMode="decimal"
-          value={baseDisplayValue}
-          onChange={(event) => handleBaseAmountChange(event.target.value)}
-        />
+      <div className="currency-base-bar">
         <select
           aria-label={t("源货币")}
           value={base}
@@ -2038,34 +1906,35 @@ function CurrencyWidget({
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          className={`widget-mini-refresh${loading ? " is-spinning" : ""}`}
-          onClick={() => void authorizeAndReload()}
-          aria-label={localize("刷新汇率", "Refresh exchange rates")}
-          title={localize("刷新汇率", "Refresh exchange rates")}
-        >
-          <ArrowClockwise size={13} />
-        </button>
-      </div>
-
-      <div className="currency-presets" role="group" aria-label={localize("快捷金额", "Quick amounts")}>
-        {quickPresets.map((preset) => (
+        <div className="currency-base-input-wrap">
+          <span className="currency-base-symbol" aria-hidden="true">
+            {baseInfo?.symbol ?? base}
+          </span>
+          <input
+            aria-label={t("换算金额")}
+            inputMode="decimal"
+            value={baseDisplayValue}
+            onChange={(event) => handleBaseAmountChange(event.target.value)}
+          />
           <button
-            key={preset.value}
             type="button"
-            className={baseDisplayValue === preset.value ? "is-active" : ""}
-            onClick={() => handleBaseAmountChange(preset.value)}
+            className={`widget-ghost-icon${loading ? " is-spinning" : ""}`}
+            onClick={() => void authorizeAndReload()}
+            aria-label={localize("刷新汇率", "Refresh exchange rates")}
+            title={localize("刷新汇率", "Refresh exchange rates")}
           >
-            {preset.label}
+            <ArrowClockwise size={12} />
           </button>
-        ))}
-        <span className="currency-date-tag">
-          {rates[0]?.date ?? (loading ? t("加载中") : "")}
-        </span>
+        </div>
       </div>
 
-      <div className="currency-results" aria-label={t("目标货币")}>
+      <div
+        className="currency-results"
+        aria-label={t("目标货币")}
+        data-quote-count={quotes.length}
+        data-scrollable={quotes.length > (size === "compact" ? 2 : 4) ? "true" : undefined}
+        onWheel={(event) => event.stopPropagation()}
+      >
         {quotes.map((quote) => {
           const quoteInfo = WIDGET_CURRENCIES.find((item) => item.code === quote);
           const rate = rates.find((item) => item.quote === quote);
@@ -2097,7 +1966,6 @@ function CurrencyWidget({
             >
               <div className="currency-result-head">
                 <span className="currency-code-pill">
-                  <b>{quoteInfo?.symbol ?? ""}</b>
                   <span>{quote}</span>
                   <em>{quoteInfo ? localize(quoteInfo.label, quoteInfo.labelEn) : ""}</em>
                 </span>
@@ -2161,9 +2029,6 @@ function HotSearchWidget({
 }) {
   const { locale, t, localize } = useI18n();
   const [platform, setPlatform] = useState<HotSearchPlatform>(preferences.hotSearch.defaultPlatform);
-  const [groupFilter, setGroupFilter] = useState<"all" | "china" | "global" | "seo">("all");
-  const [keyword, setKeyword] = useState("");
-  const [filterOpen, setFilterOpen] = useState(false);
   const previousDefaultPlatform = useRef(preferences.hotSearch.defaultPlatform);
   const tabsRef = useRef<HTMLDivElement>(null);
   const [feed, setFeed] = useState<HotSearchFeed>(() =>
@@ -2180,17 +2045,6 @@ function HotSearchWidget({
     () => HOT_SEARCH_PLATFORMS.filter(({ id }) => preferences.hotSearch.platforms.includes(id)),
     [preferences.hotSearch.platforms],
   );
-  const availableGroups = useMemo(
-    () => [...new Set(enabledPlatforms.map((item) => item.group))],
-    [enabledPlatforms],
-  );
-  const visiblePlatforms = useMemo(
-    () =>
-      groupFilter === "all"
-        ? enabledPlatforms
-        : enabledPlatforms.filter((item) => item.group === groupFilter),
-    [enabledPlatforms, groupFilter],
-  );
 
   useEffect(() => {
     const defaultChanged = previousDefaultPlatform.current !== preferences.hotSearch.defaultPlatform;
@@ -2201,12 +2055,6 @@ function HotSearchWidget({
         : current
     ));
   }, [preferences.hotSearch.defaultPlatform, preferences.hotSearch.platforms]);
-
-  useEffect(() => {
-    if (groupFilter !== "all" && !availableGroups.includes(groupFilter)) {
-      setGroupFilter("all");
-    }
-  }, [availableGroups, groupFilter]);
 
   async function selectPlatform(next: HotSearchPlatform) {
     const urls = hotSearchServiceUrls(next);
@@ -2294,57 +2142,39 @@ function HotSearchWidget({
     return () => { active = false; };
   }, [platform, preferences.hotSearch.googleTrendsGeo, preferences.hotSearch.itemLimit, locale, preview, previewScenario, reload]);
 
-  function handleGroupSwitch(nextGroup: "all" | "china" | "global" | "seo") {
-    setGroupFilter(nextGroup);
-    if (nextGroup !== "all") {
-      const firstInGroup = enabledPlatforms.find((item) => item.group === nextGroup);
-      if (firstInGroup && firstInGroup.group !== enabledPlatforms.find((item) => item.id === platform)?.group) {
-        setPlatform(firstInGroup.id);
-      }
-    }
-  }
-
-  function scrollPlatforms(delta: number) {
-    tabsRef.current?.scrollBy({ left: delta, behavior: "smooth" });
-  }
-
-  const normalizedKeyword = keyword.trim().toLowerCase();
-  const visibleItems = useMemo(() => {
-    const items = feed?.items ?? [];
-    if (!normalizedKeyword) return items;
-    return items.filter((item) => item.title.toLowerCase().includes(normalizedKeyword));
-  }, [feed?.items, normalizedKeyword]);
-
-  const freshnessText = feed?.updatedAt ? formatFreshness(feed.updatedAt, locale) : "";
+  const items = feed?.items ?? [];
 
   return (
     <div className={`hot-search-widget widget-body is-${size}`}>
-      <div className="hot-search-controls">
-        {availableGroups.length > 1 && (
-          <div className="hot-group-filters" role="group" aria-label={localize("榜单分组", "Feed categories")}>
-            {(
-              [
-                ["all", "全部", "All"],
-                ["china", "国内", "China"],
-                ["global", "全球", "Global"],
-                ["seo", "SEO", "SEO"],
-              ] as const
-            )
-              .filter(([id]) => id === "all" || availableGroups.includes(id))
-              .map(([id, zh, en]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={groupFilter === id ? "is-active" : ""}
-                  aria-pressed={groupFilter === id}
-                  onClick={() => handleGroupSwitch(id)}
-                >
-                  {localize(zh, en)}
-                </button>
-              ))}
-          </div>
-        )}
-        <div className="hot-search-meta-actions">
+      <div className="hot-topbar">
+        <div
+          ref={tabsRef}
+          className="hot-platforms"
+          role="group"
+          aria-label={localize("热搜平台", "Trending platforms")}
+          onWheel={(event) => {
+            if (!tabsRef.current) return;
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && tabsRef.current.scrollWidth > tabsRef.current.clientWidth) {
+              event.preventDefault();
+              event.stopPropagation();
+              tabsRef.current.scrollLeft += event.deltaY;
+            }
+          }}
+        >
+          {enabledPlatforms.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={platform === item.id ? "is-active" : ""}
+              aria-pressed={platform === item.id}
+              title={localize(item.label, item.labelEn)}
+              onClick={() => void selectPlatform(item.id)}
+            >
+              {localize(item.shortLabel, item.shortLabelEn)}
+            </button>
+          ))}
+        </div>
+        <div className="hot-topbar-actions">
           {platform === "google-trends" && (
             <select
               className="hot-geo-select"
@@ -2362,106 +2192,22 @@ function HotSearchWidget({
             >
               {GOOGLE_TRENDS_REGIONS.map((region) => (
                 <option key={region.code} value={region.code}>
-                  {region.code} · {localize(region.label, region.labelEn)}
+                  {region.code}
                 </option>
               ))}
             </select>
           )}
-          {freshnessText && <small className="hot-freshness">{freshnessText}</small>}
-          {feed && feed.items.length > 8 && (
-            <button
-              type="button"
-              className={`widget-mini-refresh${filterOpen ? " is-active" : ""}`}
-              onClick={() => {
-                setFilterOpen((open) => {
-                  if (open) setKeyword("");
-                  return !open;
-                });
-              }}
-              aria-label={localize("筛选榜单关键词", "Filter trending items")}
-              title={localize("筛选关键词", "Filter keywords")}
-            >
-              <MagnifyingGlass size={13} />
-            </button>
-          )}
           <button
             type="button"
-            className={`widget-mini-refresh${loading ? " is-spinning" : ""}`}
+            className={`widget-ghost-icon${loading ? " is-spinning" : ""}`}
             onClick={() => void authorizeCurrentAndReload()}
             aria-label={localize("刷新当前榜单", "Refresh trending list")}
             title={localize("刷新当前榜单", "Refresh trending list")}
           >
-            <ArrowClockwise size={13} />
+            <ArrowClockwise size={12} />
           </button>
         </div>
       </div>
-
-      <div className="hot-platforms-bar">
-        {visiblePlatforms.length > 4 && (
-          <button
-            type="button"
-            className="hot-platforms-nav"
-            aria-label={localize("向左滚动平台", "Scroll platforms left")}
-            onClick={() => scrollPlatforms(-140)}
-          >
-            <CaretLeft size={12} />
-          </button>
-        )}
-        <div
-          ref={tabsRef}
-          className="hot-platforms"
-          role="group"
-          aria-label={localize("热搜平台", "Trending platforms")}
-          onWheel={(event) => {
-            if (!tabsRef.current) return;
-            if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && tabsRef.current.scrollWidth > tabsRef.current.clientWidth) {
-              event.preventDefault();
-              event.stopPropagation();
-              tabsRef.current.scrollLeft += event.deltaY;
-            }
-          }}
-        >
-          {visiblePlatforms.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              className={platform === item.id ? "is-active" : ""}
-              aria-pressed={platform === item.id}
-              title={localize(item.label, item.labelEn)}
-              onClick={() => void selectPlatform(item.id)}
-            >
-              {localize(item.shortLabel, item.shortLabelEn)}
-            </button>
-          ))}
-        </div>
-        {visiblePlatforms.length > 4 && (
-          <button
-            type="button"
-            className="hot-platforms-nav"
-            aria-label={localize("向右滚动平台", "Scroll platforms right")}
-            onClick={() => scrollPlatforms(140)}
-          >
-            <CaretRight size={12} />
-          </button>
-        )}
-      </div>
-
-      {filterOpen && (
-        <div className="hot-filter-row">
-          <MagnifyingGlass size={12} />
-          <input
-            aria-label={localize("输入关键词过滤热搜", "Filter trending list by keyword")}
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder={localize("输入关键词筛选…", "Filter by keyword…")}
-          />
-          {keyword && (
-            <button type="button" onClick={() => setKeyword("")} aria-label={localize("清空筛选", "Clear filter")}>
-              <X size={11} />
-            </button>
-          )}
-        </div>
-      )}
 
       {needsPermission && !feed ? (
         <div className="hot-permission-card">
@@ -2488,12 +2234,12 @@ function HotSearchWidget({
         <WidgetLoading label={t("正在读取榜单…")} />
       ) : (
         <ol className="hot-search-list" aria-label={localize("热搜榜单", "Trending list")} onWheel={(event) => event.stopPropagation()}>
-          {visibleItems.length === 0 ? (
+          {items.length === 0 ? (
             <li className="hot-search-empty">
-              {localize("没有匹配该关键词的条目", "No items match this filter")}
+              {localize("该平台当前没有返回榜单", "No items returned for this feed")}
             </li>
           ) : (
-            visibleItems.map((item, index) => (
+            items.map((item, index) => (
               <li key={item.id}>
                 <button type="button" onClick={() => onOpen(item.url)} title={item.title}>
                   <b>{index + 1}</b>
@@ -2836,26 +2582,6 @@ function formatEditableNumber(value: number, maxDecimals: number): string {
   if (!Number.isFinite(value)) return "";
   const fixed = Number(value.toFixed(maxDecimals));
   return String(fixed);
-}
-
-function formatFreshness(timestamp: number, locale: AppLocale): string {
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-  if (minutes < 1) {
-    return locale === "zh-CN"
-      ? "刚刚"
-      : locale === "zh-TW"
-        ? "剛剛"
-        : locale === "ja"
-          ? "たった今"
-          : locale === "ko"
-            ? "방금"
-            : "Now";
-  }
-  if (minutes < 60) {
-    return locale === "zh-CN" || locale === "zh-TW" ? `${minutes}m前` : `${minutes}m`;
-  }
-  const hours = Math.floor(minutes / 60);
-  return locale === "zh-CN" || locale === "zh-TW" ? `${hours}h前` : `${hours}h`;
 }
 
 function weatherToneClass(code: number): string {

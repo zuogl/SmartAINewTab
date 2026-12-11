@@ -414,7 +414,14 @@ const hotSearchLoaders: Record<
     const payload = await requestJson<{
       data?: {
         cards?: Array<{
-          content?: Array<{ content?: Array<{ word?: string; url?: string; index?: number }> }>;
+          content?: Array<{
+            content?: Array<{
+              word?: string;
+              url?: string;
+              index?: number;
+              hotScore?: string | number;
+            }>;
+          }>;
         }>;
       };
     }>("https://top.baidu.com/api/board?platform=wise&tab=realtime");
@@ -427,7 +434,7 @@ const hotSearchLoaders: Record<
         id: `baidu-${index}-${row.word}`,
         title: row.word,
         url: row.url || `https://www.baidu.com/s?wd=${encodeURIComponent(row.word)}`,
-        metric: row.index ? `#${row.index}` : undefined,
+        metric: row.hotScore ? compactNumber(Number(row.hotScore)) : undefined,
       }));
   },
   bilibili: async () => {

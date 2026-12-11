@@ -491,6 +491,44 @@ describe("App cross-category content", () => {
     expect(container.querySelector("[data-category-section]")).toBeNull();
   });
 
+  it("keeps wheel gestures inside scrollable currency results instead of switching to bookmarks", async () => {
+    await saveSettings({
+      ...DEFAULT_SETTINGS,
+      widgets: {
+        ...DEFAULT_SETTINGS.widgets,
+        enabled: true,
+        activeIds: ["currency", "world-clock"],
+        currency: {
+          ...DEFAULT_SETTINGS.widgets.currency,
+          base: "CNY",
+          quotes: ["SGD", "SEK", "EUR", "GBP", "INR", "JPY"],
+        },
+      },
+    });
+    await saveWorkspace(buildWorkspaceFromBookmarks(bookmarks));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json([
+          { date: "2026-12-11", base: "CNY", quote: "SGD", rate: 0.1938 },
+          { date: "2026-12-11", base: "CNY", quote: "SEK", rate: 1.5555 },
+          { date: "2026-12-11", base: "CNY", quote: "EUR", rate: 0.138 },
+          { date: "2026-12-11", base: "CNY", quote: "GBP", rate: 0.1151 },
+          { date: "2026-12-11", base: "CNY", quote: "INR", rate: 11.78 },
+          { date: "2026-12-11", base: "CNY", quote: "JPY", rate: 21.12 },
+        ]),
+      ),
+    );
+
+    const { container } = render(createElement(App, { runtime }));
+    const results = await screen.findByLabelText("目标货币");
+    expect(results).toHaveAttribute("data-scrollable", "true");
+    fireEvent.wheel(results, { deltaY: 120 });
+
+    expect(container.querySelector(".widget-dashboard")).toBeInTheDocument();
+    expect(container.querySelector("[data-category-section]")).toBeNull();
+  });
+
   it("renders groups and loose bookmarks in one mixed draggable order", async () => {
     const workspace = buildWorkspaceFromBookmarks(bookmarks);
     const category = workspace.categories[0]!;

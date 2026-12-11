@@ -397,7 +397,7 @@ describe("widget user interface", () => {
     expect(within(preview).getByText("提醒权限暂不可用")).toBeInTheDocument();
   });
 
-  it("supports bidirectional currency editing, swap, world-clock time shift, weather unit toggle, and balanced 4-widget layout", async () => {
+  it("supports automatic balanced 4-widget layout, weather unit toggle, bidirectional currency editing and swap", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -471,27 +471,14 @@ describe("widget user interface", () => {
       );
     }
 
-    render(<FourWidgetHarness />);
+    const { container } = render(<FourWidgetHarness />);
 
-    // Auto-fit balances 4 widgets to medium x 4
-    fireEvent.click(screen.getByRole("button", { name: /均衡排版/ }));
-    expect(onPreferencesChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sizes: expect.objectContaining({
-          "world-clock": "medium",
-          weather: "medium",
-          "hot-search": "medium",
-          currency: "medium",
-        }),
-      }),
-    );
-
-    // World clock time-shift scrubber
-    fireEvent.click(screen.getByRole("button", { name: "时差推演" }));
-    fireEvent.click(screen.getByRole("button", { name: "增加 1 小时" }));
-    expect(screen.getByRole("button", { name: "回到现在" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "回到现在" }));
-    expect(screen.queryByRole("button", { name: "回到现在" })).not.toBeInTheDocument();
+    // 4 widgets automatically balance into a symmetrical 2x2 grid (span 6 each) without an Auto-fit button
+    const cards = Array.from(container.querySelectorAll(".home-widget"));
+    expect(cards).toHaveLength(4);
+    for (const card of cards) {
+      expect(card).toHaveAttribute("data-col-span", "6");
+    }
 
     // Weather today high/low and unit toggle
     expect(await screen.findByText("↑31° ↓23°")).toBeInTheDocument();
@@ -502,7 +489,7 @@ describe("widget user interface", () => {
       }),
     );
 
-    // Currency bidirectional editing: typing 14 in USD updates CNY base to 100
+    // Currency bidirectional editing: typing 28 in USD updates CNY base to 200
     const usdInput = await screen.findByLabelText("USD 换算结果");
     expect(usdInput).toHaveValue("14");
     fireEvent.change(usdInput, { target: { value: "28" } });

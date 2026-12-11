@@ -983,11 +983,13 @@ export function App({ runtime }: AppProps) {
   function handleCategoryViewportWheel(event: WheelEvent) {
     if (event.deltaY === 0) return;
     const eventTarget = event.target;
+    const shell = categoryViewportRef.current;
     if (
       eventTarget instanceof Element &&
-      eventTarget.closest(
-        ".category-rail, .group-detail-overlay, .modal-backdrop, .context-menu, .hot-search-list, .hot-platforms",
-      )
+      (eventTarget.closest(
+        ".category-rail, .group-detail-overlay, .modal-backdrop, .context-menu, .hot-search-list, .hot-platforms, .currency-results[data-scrollable=\"true\"], .world-clock-widget[data-scrollable=\"true\"], .weather-city-drawer, .weather-search-results, .calendar-task-panel, .calendar-day-tooltip",
+      ) ||
+        hasScrollableWidgetAncestor(eventTarget, shell))
     ) {
       return;
     }
@@ -998,9 +1000,14 @@ export function App({ runtime }: AppProps) {
     }
     const currentWorkspace = workspace;
     if (!currentWorkspace) return;
-    const shell = categoryViewportRef.current;
     if (showWidgetHome) {
       if (event.deltaY < 0 || !shell) return;
+      if (
+        shell.scrollHeight > shell.clientHeight + 2 &&
+        shell.scrollTop + shell.clientHeight < shell.scrollHeight - 2
+      ) {
+        return;
+      }
       const firstCategoryId = visibleCategories[0]?.id;
       if (!firstCategoryId) return;
       event.preventDefault();
@@ -4488,4 +4495,31 @@ function EngineLogo({
     return <SiDuckduckgo size={size} color="#DE5833" />;
   }
   return <GlobeSimple size={size} weight="bold" />;
+}
+
+function hasScrollableWidgetAncestor(
+  target: Element,
+  boundary: HTMLElement | null,
+): boolean {
+  let node: Element | null = target;
+  while (node && node !== boundary) {
+    if (node instanceof HTMLTextAreaElement) return true;
+    if (node instanceof HTMLElement && node.closest(".widget-dashboard")) {
+      const style = window.getComputedStyle(node);
+      if (
+        /(auto|scroll)/.test(style.overflowY) &&
+        node.scrollHeight > node.clientHeight + 1
+      ) {
+        return true;
+      }
+      if (
+        /(auto|scroll)/.test(style.overflowX) &&
+        node.scrollWidth > node.clientWidth + 1
+      ) {
+        return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
 }

@@ -640,6 +640,15 @@ export function resolveWidgetGridSpans(
   sizes: Record<WidgetId, WidgetSize>,
 ): Record<WidgetId, WidgetGridSpan> {
   const spans = {} as Record<WidgetId, WidgetGridSpan>;
+  if (
+    activeIds.length === 4 &&
+    activeIds.every((id) => (sizes[id] ?? "compact") === "compact")
+  ) {
+    for (const id of activeIds) {
+      spans[id] = 6;
+    }
+    return spans;
+  }
   const rows: Array<Array<{ id: WidgetId; span: WidgetGridSpan }>> = [];
   let currentRow: Array<{ id: WidgetId; span: WidgetGridSpan }> = [];
   let currentSum = 0;
