@@ -1,19 +1,41 @@
 import {
   ArrowClockwise,
+  ArrowsLeftRight,
   ArrowsOut,
   Bell,
   CalendarCheck,
   CaretLeft,
   CaretRight,
   Check,
+  ClockClockwise,
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
+  Copy,
   DotsSixVertical,
+  Drop,
   GearSix,
+  Layout,
+  MagnifyingGlass,
+  MapPin,
+  MoonStars,
   Pause,
+  PencilSimple,
   Play,
+  Plus,
+  PushPin,
+  ShieldCheck,
   Stop,
+  Sun,
+  Thermometer,
   Trash,
   WarningCircle,
   WifiSlash,
+  Wind,
+  X,
 } from "@phosphor-icons/react";
 import {
   closestCenter,
@@ -32,7 +54,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { classicQuoteForDate, globalQuoteForDate, type ClassicQuote } from "@/domain/classicQuotes";
 import { UNCATEGORIZED_CATEGORY_ID } from "@/domain/layout";
@@ -42,12 +64,15 @@ import type {
   BookmarkHealthRecord,
   BookmarkRecord,
   WidgetCurrencyCode,
+  WidgetGoogleTrendsGeo,
   WidgetId,
   WidgetPreferences,
   WidgetSize,
   WidgetTodo,
   WidgetTodoPriority,
   WidgetTodoReminderMinutes,
+  WidgetWeatherLocationId,
+  WidgetWeatherSavedCity,
   WorkspaceLayout,
 } from "@/domain/types";
 import {
@@ -56,25 +81,37 @@ import {
 } from "@/domain/bookmarkHealth";
 import { loadBookmarkHealthRecords } from "@/services/bookmarkHealth";
 import {
+  computeBalancedWidgetSizes,
   getRegionalHoliday,
+  GOOGLE_TRENDS_REGIONS,
+  HOT_SEARCH_PLATFORMS,
+  MAX_ACTIVE_WIDGETS,
+  resolveWidgetGridSpans,
   WEATHER_LOCATIONS,
   WIDGET_CURRENCIES,
   WIDGET_DEFINITIONS,
   WORLD_CLOCKS,
+  type WidgetGridSpan,
 } from "@/domain/widgets";
 import {
+  allHotSearchServiceUrls,
+  convertWithRateMatrix,
   CURRENCY_SERVICE_URL,
   hotSearchServiceUrls,
   loadCurrencyRates,
   loadHotSearchFeed,
   loadWeatherForecast,
+  peekCachedHotSearchFeed,
+  searchWeatherLocations,
+  WEATHER_GEOCODING_URL,
   WEATHER_SERVICE_URL,
   type CurrencyRate,
+  type GeocodedWeatherLocation,
   type HotSearchFeed,
   type HotSearchPlatform,
   type WeatherForecast,
 } from "@/services/widgetData";
-import { requestHostPermissions } from "@/services/hostPermissions";
+import { hasHostPermission, requestHostPermissions } from "@/services/hostPermissions";
 import { WidgetIcon } from "./WidgetIcon";
 import { useI18n, type AppLocale } from "@/i18n";
 import { Modal } from "./Modal";
@@ -129,8 +166,12 @@ export function WidgetDashboard({
   onOpenHealth,
 }: WidgetDashboardProps) {
   const { t, localize } = useI18n();
-  const activeIds = preferences.activeIds.slice(0, 8);
+  const activeIds = preferences.activeIds.slice(0, MAX_ACTIVE_WIDGETS);
   const definitions = new Map(WIDGET_DEFINITIONS.map((widget) => [widget.id, widget]));
+  const gridSpans = useMemo(
+    () => resolveWidgetGridSpans(activeIds, preferences.sizes),
+    [activeIds, preferences.sizes],
+  );
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -152,6 +193,13 @@ export function WidgetDashboard({
       sizes: { ...preferences.sizes, [id]: next },
     });
   }
+  function applyBalancedLayout() {
+    const balanced = computeBalancedWidgetSizes(activeIds);
+    onPreferencesChange({
+      ...preferences,
+      sizes: { ...preferences.sizes, ...balanced },
+    });
+  }
   return (
     <section
       className={`widget-dashboard widget-count-${activeIds.length}`}
@@ -166,13 +214,23 @@ export function WidgetDashboard({
             })}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onManage}
-          aria-label={t("管理小部件")}
-        >
-          <GearSix size={16} /> {t("管理")}
-        </button>
+        <div className="widget-dashboard-heading-actions">
+          <button
+            type="button"
+            className="widget-balance-button"
+            onClick={applyBalancedLayout}
+            title={localize("自动按当前数量对齐 12 列网格，消除空缺", "Auto-balance widget sizes to fill rows cleanly")}
+          >
+            <Layout size={15} /> {localize("均衡排版", "Auto-fit")}
+          </button>
+          <button
+            type="button"
+            onClick={onManage}
+            aria-label={t("管理小部件")}
+          >
+            <GearSix size={16} /> {t("管理")}
+          </button>
+        </div>
       </header>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
         <SortableContext items={activeIds} strategy={rectSortingStrategy}>
@@ -185,6 +243,7 @@ export function WidgetDashboard({
               key={id}
               id={id}
               size={preferences.sizes[id]}
+              span={gridSpans[id] ?? 4}
               title={localize(definition.title, definition.titleEn)}
               remote={definition.dataSource === "remote"}
               onCycleSize={() => cycleSize(id)}
@@ -232,7 +291,8 @@ export function WidgetPreview({
   const definition = WIDGET_DEFINITIONS.find((widget) => widget.id === id);
   if (!definition) return null;
   const title = localize(definition.title, definition.titleEn);
-  const usesSampleData = definition.dataSource === "remote";
+  const isHotSearchReadingPreview = id === "hot-search";
+  const usesSampleData = definition.dataSource === "remote" && (!isHotSearchReadingPreview || scenario !== "normal");
   const previewPreferences = buildPreviewPreferences(id, preferences, now, scenario);
   const previewBookmarks = scenario === "empty" ? [] : bookmarks;
   const previewJobs = scenario === "empty" ? [] : jobs;
@@ -256,14 +316,16 @@ export function WidgetPreview({
   ];
   return (
     <section
-      className="widget-live-preview"
+      className={`widget-live-preview${isHotSearchReadingPreview ? " is-hot-search-reading-preview" : ""}`}
       aria-label={`${title} ${localize("实时预览", "live preview")}`}
     >
       <header>
         <div>
-          <strong>{localize("画布预览", "Canvas preview")}</strong>
+          <strong>{isHotSearchReadingPreview ? localize("榜单阅读预览", "Readable list preview") : localize("画布预览", "Canvas preview")}</strong>
           <small>
-            {usesSampleData
+            {isHotSearchReadingPreview
+              ? localize("正常场景读取当前平台榜单，并在设置中放大字号；首页仍按小部件实际尺寸展示。", "The normal state loads the selected live feed with larger text here; the dashboard keeps the actual widget size.")
+              : usesSampleData
               ? localize("远程数据使用安全示例，布局、尺寸和状态与首页共用同一组件。", "Remote data uses safe samples; layout, sizing, and states use the same dashboard component.")
               : localize("使用本地数据；没有内容时会填充示例，方便检查最终效果。", "Uses local data and fills empty previews with samples so the final result is visible.")}
           </small>
@@ -385,6 +447,7 @@ function buildCalendarPreviewTodos(now: Date): WidgetTodo[] {
 function SortableWidget({
   id,
   size,
+  span,
   title,
   remote,
   onCycleSize,
@@ -393,6 +456,7 @@ function SortableWidget({
 }: {
   id: WidgetId;
   size: WidgetSize;
+  span: WidgetGridSpan;
   title: string;
   remote: boolean;
   onCycleSize(): void;
@@ -408,13 +472,24 @@ function SortableWidget({
     transition,
     isDragging,
   } = useSortable({ id });
+  const sizeBadge =
+    size === "compact"
+      ? localize("小", "S")
+      : size === "medium"
+        ? localize("中", "M")
+        : localize("大", "L");
   return (
     <article
       ref={setNodeRef}
       className={`home-widget${isDragging ? " is-dragging" : ""}`}
       data-widget-id={id}
       data-size={size}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      data-col-span={span}
+      style={{
+        "--widget-span": span,
+        transform: CSS.Transform.toString(transform),
+        transition,
+      } as React.CSSProperties}
     >
       <header className="home-widget-header">
         <button
@@ -426,12 +501,28 @@ function SortableWidget({
         >
           <DotsSixVertical size={17} />
         </button>
-        <span><WidgetIcon id={id} size={18} /></span>
+        <span className="home-widget-icon"><WidgetIcon id={id} size={18} /></span>
         <strong>{title}</strong>
-        {remote && <small>{t("实时")}</small>}
+        {remote && <small className="home-widget-live-badge">{t("实时")}</small>}
         <span className="home-widget-actions">
-          <button type="button" onClick={onCycleSize} aria-label={`${localize("切换尺寸", "Resize")} ${title}`}><ArrowsOut size={14} /></button>
-          <button type="button" onClick={onManage} aria-label={`${localize("设置", "Configure")} ${title}`}><GearSix size={14} /></button>
+          <button
+            type="button"
+            className="widget-size-pill-button"
+            onClick={onCycleSize}
+            title={localize("点击切换卡片尺寸（小 / 中 / 大）", "Cycle widget size (S / M / L)")}
+            aria-label={`${localize("切换尺寸", "Resize")} ${title}`}
+          >
+            <span>{sizeBadge}</span>
+            <ArrowsOut size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={onManage}
+            title={localize("小部件设置", "Widget settings")}
+            aria-label={`${localize("设置", "Configure")} ${title}`}
+          >
+            <GearSix size={14} />
+          </button>
         </span>
       </header>
       {children}
@@ -474,15 +565,38 @@ function WidgetBody({
 }) {
   switch (id) {
     case "weather":
-      return <WeatherWidget size={size} preferences={preferences} preview={preview} />;
+      return (
+        <WeatherWidget
+          size={size}
+          preferences={preferences}
+          onPreferencesChange={onPreferencesChange}
+          preview={preview}
+        />
+      );
     case "calendar":
       return <CalendarWidget size={size} now={now} preferences={preferences} onPreferencesChange={onPreferencesChange} preview={preview} previewScenario={previewScenario} />;
     case "world-clock":
       return <WorldClockWidget size={size} now={now} preferences={preferences} />;
     case "currency":
-      return <CurrencyWidget size={size} preferences={preferences} preview={preview} />;
+      return (
+        <CurrencyWidget
+          size={size}
+          preferences={preferences}
+          onPreferencesChange={onPreferencesChange}
+          preview={preview}
+        />
+      );
     case "hot-search":
-      return <HotSearchWidget preferences={preferences} onOpen={onOpen} preview={preview} />;
+      return (
+        <HotSearchWidget
+          size={size}
+          preferences={preferences}
+          onPreferencesChange={onPreferencesChange}
+          onOpen={onOpen}
+          preview={preview}
+          previewScenario={previewScenario}
+        />
+      );
     case "bookmark-stats":
       return <BookmarkStatsWidget bookmarks={bookmarks} workspace={workspace} showCoverage={preferences.display.bookmarkStatsShowCoverage} />;
     case "ai-progress":
@@ -584,8 +698,9 @@ function buildPreviewWeatherForecast(preferences: WidgetPreferences): WeatherFor
   const imperial = preferences.weather.units === "imperial";
   const today = new Date();
   const codes = [1, 2, 61, 3, 80, 0, 2, 63];
+  const baseTemp = imperial ? 75 : 24;
   return {
-    temperature: imperial ? 75 : 24,
+    temperature: baseTemp,
     apparentTemperature: imperial ? 79 : 26,
     humidity: 68,
     windSpeed: imperial ? 7 : 12,
@@ -593,14 +708,24 @@ function buildPreviewWeatherForecast(preferences: WidgetPreferences): WeatherFor
     updatedAt: today.toISOString(),
     temperatureUnit: imperial ? "°F" : "°C",
     windSpeedUnit: imperial ? "mph" : "km/h",
+    hours: Array.from({ length: 18 }, (_, index) => {
+      const slot = new Date(today.getTime() + index * 3_600_000);
+      const offset = Math.round(Math.sin((index / 6) * Math.PI) * (imperial ? 5 : 3));
+      return {
+        time: `${localDateKey(slot)}T${String(slot.getHours()).padStart(2, "0")}:00`,
+        temperature: baseTemp + offset,
+        code: codes[index % 4]!,
+        precipitationProbability: index % 4 === 2 ? 45 : 10,
+      };
+    }),
     days: Array.from({ length: 8 }, (_, index) => {
       const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + index);
-      const high = imperial ? 75 + index : 24 + index;
+      const high = imperial ? 78 + index : 26 + index;
       return {
         date: localDateKey(date),
         code: codes[index]!,
         high,
-        low: imperial ? high - 9 : high - 6,
+        low: imperial ? high - 10 : high - 6,
         precipitationProbability: index % 3 === 2 ? 60 : 20,
       };
     }),
@@ -649,20 +774,16 @@ function buildPreviewHotSearchFeed(
 ): HotSearchFeed {
   const count = itemLimit === "all" ? 50 : itemLimit;
   const isChinese = locale === "zh-CN" || locale === "zh-TW";
-  const platformName: Record<HotSearchPlatform, string> = {
-    baidu: isChinese ? "百度热搜" : "Baidu Trends",
-    bilibili: isChinese ? "B站热门" : "Bilibili Trending",
-    github: "GitHub Trending",
-    "hacker-news": "Hacker News",
-  };
+  const definition = HOT_SEARCH_PLATFORMS.find((item) => item.id === platform)!;
+  const platformName = isChinese ? definition.label : definition.labelEn;
   return {
     platform,
     updatedAt: Date.now(),
     items: Array.from({ length: count }, (_, index) => ({
       id: `preview-${platform}-${index + 1}`,
       title: isChinese
-        ? `${platformName[platform]}示例条目 ${index + 1}`
-        : `${platformName[platform]} sample item ${index + 1}`,
+        ? `${platformName}示例条目 ${index + 1}`
+        : `${platformName} sample item ${index + 1}`,
       url: "#",
       metric: index < 3 ? `${(9.8 - index * 1.2).toFixed(1)}k` : undefined,
     })),
@@ -672,10 +793,12 @@ function buildPreviewHotSearchFeed(
 function WeatherWidget({
   size,
   preferences,
+  onPreferencesChange,
   preview = false,
 }: {
   size: WidgetSize;
   preferences: WidgetPreferences;
+  onPreferencesChange(next: WidgetPreferences): void;
   preview?: boolean;
 }) {
   const { locale, t, localize } = useI18n();
@@ -693,10 +816,106 @@ function WeatherWidget({
         longitude: preferences.weather.customLocation.longitude,
       }
     : selectedLocation;
+  const pinnedCities = preferences.weather.pinnedCities ?? [];
   const [forecast, setForecast] = useState<WeatherForecast>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [cityQuery, setCityQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<GeocodedWeatherLocation[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+
+  function updateWeather(nextWeather: WidgetPreferences["weather"]) {
+    onPreferencesChange({
+      ...preferences,
+      weather: nextWeather,
+      weatherLocationId: nextWeather.locationId,
+    });
+  }
+
+  function toggleUnits() {
+    updateWeather({
+      ...preferences.weather,
+      units: preferences.weather.units === "metric" ? "imperial" : "metric",
+    });
+  }
+
+  function applyCitySelection(city: {
+    id?: WidgetWeatherLocationId;
+    label: string;
+    labelEn?: string;
+    country: string;
+    countryEn?: string;
+    latitude: number;
+    longitude: number;
+  }, pinCity = false) {
+    const builtIn = city.id && WEATHER_LOCATIONS.some((item) => item.id === city.id && item.id !== "custom")
+      ? city.id
+      : undefined;
+    const savedCity: WidgetWeatherSavedCity = {
+      id: builtIn ?? `geo-${city.latitude.toFixed(3)},${city.longitude.toFixed(3)}`,
+      label: city.label,
+      labelEn: city.labelEn || city.label,
+      country: city.country,
+      countryEn: city.countryEn || city.country,
+      latitude: city.latitude,
+      longitude: city.longitude,
+    };
+    const nextPinned = pinCity
+      ? [savedCity, ...pinnedCities.filter((item) => item.id !== savedCity.id)].slice(0, 5)
+      : pinnedCities;
+    updateWeather({
+      ...preferences.weather,
+      locationId: builtIn ?? "custom",
+      customLocation: builtIn
+        ? preferences.weather.customLocation
+        : {
+            name: city.label,
+            country: city.country,
+            latitude: city.latitude,
+            longitude: city.longitude,
+          },
+      pinnedCities: nextPinned,
+    });
+    setPickerOpen(false);
+    setCityQuery("");
+    setSearchResults([]);
+    setSearchError("");
+  }
+
+  function removePinnedCity(cityId: string) {
+    updateWeather({
+      ...preferences.weather,
+      pinnedCities: pinnedCities.filter((item) => item.id !== cityId),
+    });
+  }
+
+  async function handleCitySearch(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = cityQuery.trim();
+    if (!trimmed) return;
+    setSearching(true);
+    setSearchError("");
+    try {
+      const granted = await requestHostPermissions([WEATHER_GEOCODING_URL]);
+      if (!granted) {
+        setSearchError(localize("未获得城市搜索域名授权", "City search permission was not granted"));
+        return;
+      }
+      const results = await searchWeatherLocations(trimmed, locale);
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchError(localize("未找到匹配城市，请尝试中文全称或英文名", "No matching cities found"));
+      }
+    } catch (reason) {
+      setSearchError(readableError(reason, locale));
+    } finally {
+      setSearching(false);
+    }
+  }
+
   async function authorizeAndReload() {
     const serviceUrl = preferences.weather.provider === "custom"
       ? preferences.weather.customEndpoint
@@ -707,6 +926,7 @@ function WeatherWidget({
     }
     setReload((value) => value + 1);
   }
+
   useEffect(() => {
     if (preview) {
       setForecast(buildPreviewWeatherForecast(preferences));
@@ -737,35 +957,249 @@ function WeatherWidget({
     preview,
     reload,
   ]);
+
+  const todaySummary = forecast?.days[0];
+  const upcomingDays = forecast
+    ? forecast.days.slice(1, preferences.weather.forecastDays + 1)
+    : [];
+  const tempRange = upcomingDays.length > 0
+    ? {
+        min: Math.min(...upcomingDays.map((item) => item.low)),
+        max: Math.max(...upcomingDays.map((item) => item.high)),
+      }
+    : undefined;
+  const hourlySlots = useMemo(() => {
+    if (!forecast?.hours || forecast.hours.length === 0) return [];
+    const sampled = forecast.hours.filter((_, index) => index % 3 === 0).slice(0, 6);
+    return sampled;
+  }, [forecast?.hours]);
+
   if (loading && !forecast) return <WidgetLoading label={t("正在获取天气…")} />;
   if (error && !forecast) return <WidgetError message={error} onRetry={authorizeAndReload} />;
   if (!forecast) return null;
+
   return (
     <div className="weather-widget widget-body">
-      <div className="weather-current">
-        <span className="weather-symbol">{weatherSymbol(forecast.code)}</span>
-        <div>
-          <strong>{Math.round(forecast.temperature)}{forecast.temperatureUnit}</strong>
-          <span>{weatherLabel(forecast.code, locale)} · {localize(location.label, location.labelEn)}</span>
+      <div className="weather-topbar">
+        <button
+          type="button"
+          className={`weather-city-pill${pickerOpen ? " is-open" : ""}`}
+          onClick={() => setPickerOpen((open) => !open)}
+          aria-expanded={pickerOpen}
+          aria-label={localize("切换或搜索城市", "Switch or search city")}
+        >
+          <MapPin size={13} weight="fill" />
+          <span>{localize(location.label, location.labelEn)}</span>
+        </button>
+        <div className="weather-quick-actions">
+          <button
+            type="button"
+            className="weather-unit-toggle"
+            onClick={toggleUnits}
+            aria-label={localize("切换温度单位", "Toggle temperature unit")}
+            title={localize("切换 °C / °F", "Toggle °C / °F")}
+          >
+            {preferences.weather.units === "metric" ? "°C" : "°F"}
+          </button>
+          <button
+            type="button"
+            className={`widget-mini-refresh${loading ? " is-spinning" : ""}`}
+            onClick={() => void authorizeAndReload()}
+            aria-label={localize("刷新天气", "Refresh weather")}
+            title={localize("刷新天气", "Refresh weather")}
+          >
+            <ArrowClockwise size={13} />
+          </button>
         </div>
       </div>
-      {preferences.weather.showDetails && <div className="weather-metrics">
-        <span>{localize("体感", "Feels like")} {Math.round(forecast.apparentTemperature)}{forecast.temperatureUnit}</span>
-        <span>{t("湿度 {value}%", { value: Math.round(forecast.humidity) })}</span>
-        {size !== "compact" && <span>{localize("风速", "Wind")} {Math.round(forecast.windSpeed)} {forecast.windSpeedUnit}</span>}
-      </div>}
-      {preferences.weather.forecastDays > 0 && <div className="weather-days">
-        {forecast.days.slice(1, preferences.weather.forecastDays + 1).map((day) => (
-          <span key={day.date}>
-            <small>{weekdayShort(day.date, locale)}</small>
-            <b>{weatherSymbol(day.code)}</b>
-            <em>{Math.round(day.high)}°/{Math.round(day.low)}°</em>
+
+      {pickerOpen && (
+        <div className="weather-city-drawer" role="region" aria-label={localize("城市切换", "City switcher")}>
+          <form className="weather-city-search-form" onSubmit={(event) => void handleCitySearch(event)}>
+            <MagnifyingGlass size={13} />
+            <input
+              aria-label={localize("搜索城市名称", "Search city name")}
+              value={cityQuery}
+              onChange={(event) => setCityQuery(event.target.value)}
+              placeholder={localize("输入城市名（如 杭州、Tokyo）", "City name (e.g. Hangzhou, Tokyo)")}
+            />
+            <button type="submit" disabled={searching || !cityQuery.trim()}>
+              {searching ? "…" : localize("搜索", "Go")}
+            </button>
+          </form>
+          {searchError && <small className="weather-search-error">{searchError}</small>}
+          {searchResults.length > 0 && (
+            <div className="weather-search-results">
+              {searchResults.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() =>
+                    applyCitySelection(
+                      {
+                        label: item.name,
+                        labelEn: item.name,
+                        country: [item.admin1, item.country].filter(Boolean).join(" · "),
+                        countryEn: [item.admin1, item.country].filter(Boolean).join(" · "),
+                        latitude: item.latitude,
+                        longitude: item.longitude,
+                      },
+                      true,
+                    )
+                  }
+                >
+                  <strong>{item.name}</strong>
+                  <small>{[item.admin1, item.country].filter(Boolean).join(" · ")}</small>
+                  <PushPin size={12} />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="weather-pinned-chips">
+            {pinnedCities.map((city) => (
+              <span key={city.id} className="weather-pinned-chip">
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCitySelection({
+                      id: WEATHER_LOCATIONS.some((loc) => loc.id === city.id)
+                        ? (city.id as WidgetWeatherLocationId)
+                        : undefined,
+                      label: city.label,
+                      labelEn: city.labelEn,
+                      country: city.country,
+                      countryEn: city.countryEn,
+                      latitude: city.latitude,
+                      longitude: city.longitude,
+                    })
+                  }
+                >
+                  {localize(city.label, city.labelEn)}
+                </button>
+                <button
+                  type="button"
+                  className="weather-pinned-remove"
+                  aria-label={`${localize("移除常用城市", "Remove pinned city")} ${city.label}`}
+                  onClick={() => removePinnedCity(city.id)}
+                >
+                  <X size={10} />
+                </button>
+              </span>
+            ))}
+            {WEATHER_LOCATIONS.filter(
+              (item) =>
+                ["beijing", "shanghai", "hangzhou", "shenzhen", "tokyo", "new-york"].includes(item.id) &&
+                !pinnedCities.some((pinned) => pinned.id === item.id),
+            )
+              .slice(0, Math.max(0, 5 - pinnedCities.length))
+              .map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`weather-preset-chip${preferences.weather.locationId === preset.id ? " is-active" : ""}`}
+                  onClick={() =>
+                    applyCitySelection({
+                      id: preset.id,
+                      label: preset.label,
+                      labelEn: preset.labelEn,
+                      country: preset.country,
+                      countryEn: preset.countryEn,
+                      latitude: preset.latitude,
+                      longitude: preset.longitude,
+                    })
+                  }
+                >
+                  {localize(preset.label, preset.labelEn)}
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      <div className="weather-current">
+        <span className={`weather-symbol ${weatherToneClass(forecast.code)}`} aria-hidden="true">
+          <WeatherGlyph code={forecast.code} size={size === "large" ? 44 : 34} />
+        </span>
+        <div className="weather-current-main">
+          <div className="weather-temp-row">
+            <strong>{Math.round(forecast.temperature)}{forecast.temperatureUnit}</strong>
+            {todaySummary && (
+              <span className="weather-hi-lo" aria-label={localize("今日最高与最低温", "Today high and low")}>
+                ↑{Math.round(todaySummary.high)}° ↓{Math.round(todaySummary.low)}°
+              </span>
+            )}
+          </div>
+          <span className="weather-condition-line">
+            {weatherLabel(forecast.code, locale)}
+            {todaySummary && todaySummary.precipitationProbability >= 20
+              ? ` · ${localize("降水", "Rain")} ${Math.round(todaySummary.precipitationProbability)}%`
+              : ""}
           </span>
-        ))}
-      </div>}
+        </div>
+      </div>
+
+      {preferences.weather.showDetails && (
+        <div className="weather-metrics">
+          <span>
+            <Thermometer size={12} />
+            {localize("体感", "Feels like")} {Math.round(forecast.apparentTemperature)}{forecast.temperatureUnit}
+          </span>
+          <span>
+            <Drop size={12} />
+            {t("湿度 {value}%", { value: Math.round(forecast.humidity) })}
+          </span>
+          <span>
+            <Wind size={12} />
+            {Math.round(forecast.windSpeed)} {forecast.windSpeedUnit}
+          </span>
+        </div>
+      )}
+
+      {size !== "compact" && hourlySlots.length > 0 && (
+        <div className="weather-hourly-strip" aria-label={localize("逐小时趋势", "Hourly trend")}>
+          {hourlySlots.map((slot) => (
+            <div key={slot.time} className="weather-hour-cell">
+              <small>{slot.time.slice(11, 16)}</small>
+              <span className={`weather-mini-glyph ${weatherToneClass(slot.code)}`}>
+                <WeatherGlyph code={slot.code} size={15} />
+              </span>
+              <strong>{Math.round(slot.temperature)}°</strong>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {preferences.weather.forecastDays > 0 && upcomingDays.length > 0 && (
+        <div className="weather-days">
+          {upcomingDays.map((day) => {
+            const span = Math.max(1, (tempRange?.max ?? day.high) - (tempRange?.min ?? day.low));
+            const leftPct = Math.round(((day.low - (tempRange?.min ?? day.low)) / span) * 100);
+            const widthPct = Math.max(18, Math.round(((day.high - day.low) / span) * 100));
+            return (
+              <span key={day.date} className="weather-day-card">
+                <small>{weekdayShort(day.date, locale)}</small>
+                <b className={`weather-day-glyph ${weatherToneClass(day.code)}`}>
+                  <WeatherGlyph code={day.code} size={18} />
+                </b>
+                <em className="weather-day-temps">
+                  {Math.round(day.high)}° / {Math.round(day.low)}°
+                </em>
+                <span className="weather-range-track" aria-hidden="true">
+                  <i style={{ left: `${leftPct}%`, width: `${Math.min(100 - leftPct, widthPct)}%` }} />
+                </span>
+                {day.precipitationProbability >= 30 && (
+                  <small className="weather-day-rain">{Math.round(day.precipitationProbability)}%</small>
+                )}
+              </span>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
+
+const CALENDAR_TOOLTIP_CLOSE_DELAY_MS = 180;
 
 function CalendarWidget({
   size,
@@ -790,6 +1224,10 @@ function CalendarWidget({
   const [todoPriority, setTodoPriority] = useState<WidgetTodoPriority>("medium");
   const [todoReminderMinutes, setTodoReminderMinutes] = useState<WidgetTodoReminderMinutes>(preferences.calendar.defaultReminderMinutes);
   const [todoDialogDate, setTodoDialogDate] = useState<string>();
+  const [editingTodoId, setEditingTodoId] = useState<string>();
+  const [activeTooltipDate, setActiveTooltipDate] = useState<string>();
+  const tooltipCloseTimerRef = useRef<number | undefined>(undefined);
+  const tooltipIdPrefix = useId();
   const weekStartsOn = resolveWeekStartsOn(preferences.calendar.weekStartsOn, locale);
   const days = useMemo(() => calendarDays(cursor, weekStartsOn), [cursor, weekStartsOn]);
   const visibleDays = preferences.calendar.view === "month"
@@ -809,14 +1247,42 @@ function CalendarWidget({
   useEffect(() => {
     if (!todoDialogDate) return undefined;
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setTodoDialogDate(undefined);
+      if (event.key === "Escape") closeTodoDialog();
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [todoDialogDate]);
 
+  useEffect(() => () => {
+    if (tooltipCloseTimerRef.current !== undefined) {
+      window.clearTimeout(tooltipCloseTimerRef.current);
+    }
+  }, []);
+
+  function cancelTooltipClose() {
+    if (tooltipCloseTimerRef.current === undefined) return;
+    window.clearTimeout(tooltipCloseTimerRef.current);
+    tooltipCloseTimerRef.current = undefined;
+  }
+
+  function showTooltip(dateKey: string, hasTodos: boolean) {
+    cancelTooltipClose();
+    if (hasTodos) setActiveTooltipDate(dateKey);
+  }
+
+  function scheduleTooltipClose(dateKey: string) {
+    cancelTooltipClose();
+    tooltipCloseTimerRef.current = window.setTimeout(() => {
+      setActiveTooltipDate((current) => current === dateKey ? undefined : current);
+      tooltipCloseTimerRef.current = undefined;
+    }, CALENDAR_TOOLTIP_CLOSE_DELAY_MS);
+  }
+
   function openTodoDialog(date: Date | string) {
     const dateKey = typeof date === "string" ? date : localDateKey(date);
+    cancelTooltipClose();
+    setActiveTooltipDate(undefined);
+    setEditingTodoId(undefined);
     setTodoTitle("");
     setTodoDate(dateKey);
     setTodoTime("");
@@ -825,41 +1291,73 @@ function CalendarWidget({
     setTodoDialogDate(dateKey);
   }
 
+  function openTodoEditor(todo: WidgetTodo) {
+    cancelTooltipClose();
+    setActiveTooltipDate(undefined);
+    setEditingTodoId(todo.id);
+    setTodoTitle(todo.title);
+    setTodoDate(todo.date);
+    setTodoTime(todo.time);
+    setTodoPriority(todo.priority);
+    setTodoReminderMinutes(todo.reminderMinutes);
+    setTodoDialogDate(todo.date);
+  }
+
+  function closeTodoDialog() {
+    setTodoDialogDate(undefined);
+    setEditingTodoId(undefined);
+  }
+
   function updateTodos(nextTodos: WidgetPreferences["calendar"]["todos"]) {
     onPreferencesChange({
       ...preferences,
       calendar: { ...preferences.calendar, todos: nextTodos },
     });
   }
-  function addTodo(event: FormEvent) {
+  function saveTodo(event: FormEvent) {
     event.preventDefault();
     const title = todoTitle.trim();
     if (!title) return;
-    updateTodos([...preferences.calendar.todos, {
-      id: typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `todo-${Date.now()}`,
+    const todoFields = {
       title: title.slice(0, 120),
       date: todoDate || localDateKey(now),
       time: todoTime,
       priority: todoPriority,
       reminderMinutes: todoReminderMinutes,
-      completed: false,
-    }]);
+    };
+    if (editingTodoId) {
+      updateTodos(preferences.calendar.todos.map((todo) =>
+        todo.id === editingTodoId ? { ...todo, ...todoFields } : todo,
+      ));
+    } else {
+      updateTodos([...preferences.calendar.todos, {
+        id: typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `todo-${Date.now()}`,
+        ...todoFields,
+        completed: false,
+      }]);
+    }
     setTodoTitle("");
     setTodoTime("");
-    setTodoDialogDate(undefined);
+    closeTodoDialog();
   }
   function toggleTodo(todo: WidgetTodo) {
     updateTodos(preferences.calendar.todos.map((item) => item.id === todo.id ? { ...item, completed: !item.completed } : item));
   }
   function deleteTodo(todo: WidgetTodo) {
     updateTodos(preferences.calendar.todos.filter((item) => item.id !== todo.id));
+    if (editingTodoId === todo.id) closeTodoDialog();
   }
   function renderTaskRows(items: WidgetTodo[], limit: number) {
     return items.slice(0, limit).map((todo) => (
-      <label key={todo.id} className={`calendar-task-row priority-${todo.priority}${todo.completed ? " is-completed" : ""}`}>
-        <input type="checkbox" checked={todo.completed} onChange={() => toggleTodo(todo)} />
+      <div key={todo.id} className={`calendar-task-row priority-${todo.priority}${todo.completed ? " is-completed" : ""}`}>
+        <input
+          type="checkbox"
+          checked={todo.completed}
+          aria-label={`${localize(todo.completed ? "恢复待办" : "完成待办", todo.completed ? "Mark task active" : "Complete task")} ${todo.title}`}
+          onChange={() => toggleTodo(todo)}
+        />
         <span>
           <strong>{todo.title}</strong>
           <small>
@@ -867,8 +1365,9 @@ function CalendarWidget({
           </small>
         </span>
         <em>{calendarPriorityLabel(todo.priority, locale)}</em>
-        <button type="button" aria-label={localize("删除待办", "Delete task")} onClick={() => deleteTodo(todo)}><Trash size={13} /></button>
-      </label>
+        <button type="button" aria-label={`${localize("编辑待办", "Edit task")} ${todo.title}`} onClick={() => openTodoEditor(todo)}><PencilSimple size={13} /></button>
+        <button type="button" aria-label={`${localize("删除待办", "Delete task")} ${todo.title}`} onClick={() => deleteTodo(todo)}><Trash size={13} /></button>
+      </div>
     ));
   }
   const isTodayProductView = preferences.calendar.view === "today" || preferences.calendar.view === "agenda";
@@ -940,31 +1439,114 @@ function CalendarWidget({
             </div>
             <div className="calendar-weekdays">{calendarWeekdays(locale, weekStartsOn).map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}</div>
             <div className={`calendar-days is-${preferences.calendar.view}`}>
-              {visibleDays.map((day) => {
+              {visibleDays.map((day, dayIndex) => {
                 const holiday = holidayRegion ? getRegionalHoliday(day.date, holidayRegion) : undefined;
                 const isToday = sameDate(day.date, now);
                 const taskCount = preferences.calendar.todos.filter((todo) => !todo.completed && todo.date === day.key).length;
+                const dayTodos = todos.filter((todo) => todo.date === day.key);
+                const tooltipOpen = dayTodos.length > 0 && activeTooltipDate === day.key;
+                const tooltipId = `${tooltipIdPrefix}-${day.key}`;
+                const tooltipTasks = dayTodos.slice(0, 5);
+                const hiddenTaskCount = dayTodos.length - tooltipTasks.length;
                 const dateLabel = new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(day.date);
+                const shortDateLabel = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(day.date);
                 return (
-                  <button
-                    type="button"
+                  <div
                     key={day.key}
-                    className={`${day.inMonth ? "" : "is-outside"}${isToday ? " is-today" : ""}${holiday ? " is-holiday" : ""}`}
-                    title={holiday ? holidayLabel(holiday, locale) : localize("双击添加待办", "Double-click to add a task")}
-                    aria-label={`${dateLabel}${taskCount ? `，${taskCount} ${localize("个待办", "tasks")}` : ""}`}
-                    aria-current={isToday ? "date" : undefined}
-                    onDoubleClick={() => openTodoDialog(day.date)}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter" && event.key !== " ") return;
-                      event.preventDefault();
-                      openTodoDialog(day.date);
+                    className="calendar-day-cell"
+                    onMouseEnter={() => showTooltip(day.key, dayTodos.length > 0)}
+                    onMouseLeave={() => scheduleTooltipClose(day.key)}
+                    onFocusCapture={() => showTooltip(day.key, dayTodos.length > 0)}
+                    onBlurCapture={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        setActiveTooltipDate((current) => current === day.key ? undefined : current);
+                      }
                     }}
                   >
-                    <b>{day.date.getDate()}</b>
-                    {holiday && size !== "compact" && <small>{holidayLabel(holiday, locale)}</small>}
-                    {taskCount > 0 && <span className="calendar-day-task-count" aria-hidden="true">{taskCount}</span>}
-                    {preferences.calendar.showWeekNumbers && day.date.getDay() === weekStartsOn && <small className="calendar-week-number">W{isoWeekNumber(day.date)}</small>}
-                  </button>
+                    <button
+                      type="button"
+                      className={`calendar-day-button${day.inMonth ? "" : " is-outside"}${isToday ? " is-today" : ""}${holiday ? " is-holiday" : ""}`}
+                      title={dayTodos.length === 0 ? (holiday ? holidayLabel(holiday, locale) : localize("双击添加待办", "Double-click to add a task")) : undefined}
+                      aria-label={`${dateLabel}${taskCount ? `，${taskCount} ${localize("个待办", "tasks")}` : ""}`}
+                      aria-haspopup={dayTodos.length > 0 ? "dialog" : undefined}
+                      aria-expanded={dayTodos.length > 0 ? tooltipOpen : undefined}
+                      aria-controls={tooltipOpen ? tooltipId : undefined}
+                      aria-current={isToday ? "date" : undefined}
+                      onDoubleClick={() => openTodoDialog(day.date)}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        openTodoDialog(day.date);
+                      }}
+                    >
+                      <b>{day.date.getDate()}</b>
+                      {holiday && size !== "compact" && <small>{holidayLabel(holiday, locale)}</small>}
+                      {taskCount > 0 && <span className="calendar-day-task-count" aria-hidden="true">{taskCount}</span>}
+                      {preferences.calendar.showWeekNumbers && day.date.getDay() === weekStartsOn && <small className="calendar-week-number">W{isoWeekNumber(day.date)}</small>}
+                    </button>
+                    {tooltipOpen && (
+                      <section
+                        id={tooltipId}
+                        role="dialog"
+                        aria-label={`${shortDateLabel} ${localize("事项", "tasks")}`}
+                        className={`calendar-day-tooltip ${preferences.calendar.view === "week" || dayIndex >= 21 ? "is-above" : "is-below"}`}
+                        onMouseEnter={() => showTooltip(day.key, true)}
+                        onMouseLeave={() => scheduleTooltipClose(day.key)}
+                      >
+                        <header>
+                          <strong>
+                            <span>{shortDateLabel}</span>
+                            <em>{calendarTodoCountLabel(dayTodos.length, locale)}</em>
+                          </strong>
+                          <button
+                            type="button"
+                            aria-label={localize("添加当天事项", "Add task for this date")}
+                            onClick={() => openTodoDialog(day.key)}
+                          >
+                            <Plus size={12} />
+                            <span>{localize("添加", "Add")}</span>
+                          </button>
+                        </header>
+                        {holiday && <small>{holidayLabel(holiday, locale)}</small>}
+                        {tooltipTasks.map((todo) => (
+                          <div
+                            key={todo.id}
+                            className={`calendar-day-tooltip-item${todo.completed ? " is-completed" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={todo.completed}
+                              aria-label={`${localize(todo.completed ? "恢复待办" : "完成待办", todo.completed ? "Mark task active" : "Complete task")} ${todo.title}`}
+                              onChange={() => toggleTodo(todo)}
+                            />
+                            <button
+                              type="button"
+                              className="calendar-day-tooltip-edit"
+                              aria-label={`${localize("编辑待办", "Edit task")} ${todo.title}`}
+                              onClick={() => openTodoEditor(todo)}
+                            >
+                              <time>{todo.time || localize("全天", "Anytime")}</time>
+                              <b>{todo.title}</b>
+                              <PencilSimple size={10} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="calendar-day-tooltip-delete"
+                              aria-label={`${localize("删除待办", "Delete task")} ${todo.title}`}
+                              onClick={() => deleteTodo(todo)}
+                            >
+                              <Trash size={12} />
+                            </button>
+                          </div>
+                        ))}
+                        {hiddenTaskCount > 0 && (
+                          <span className="calendar-day-tooltip-more">
+                            {calendarMoreTodosLabel(hiddenTaskCount, locale)}
+                          </span>
+                        )}
+                      </section>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -982,10 +1564,10 @@ function CalendarWidget({
 
       {todoDialogDate && typeof document !== "undefined" && createPortal(
         <Modal
-          title={`${localize("添加待办", "Add task")} · ${new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(new Date(`${todoDialogDate}T12:00:00`))}`}
-          onClose={() => setTodoDialogDate(undefined)}
+          title={`${localize(editingTodoId ? "编辑待办" : "添加待办", editingTodoId ? "Edit task" : "Add task")} · ${new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(new Date(`${todoDialogDate}T12:00:00`))}`}
+          onClose={closeTodoDialog}
         >
-          <form className="modal-form calendar-todo-modal-form" onSubmit={addTodo}>
+          <form className="modal-form calendar-todo-modal-form" onSubmit={saveTodo}>
             <label>
               <span>{localize("待办内容", "Task")}</span>
               <input aria-label={localize("待办内容", "Task title")} value={todoTitle} maxLength={120} autoFocus placeholder={localize("要完成什么？", "What needs to be done?")} onChange={(event) => setTodoTitle(event.target.value)} />
@@ -1020,8 +1602,10 @@ function CalendarWidget({
             </div>
             <small>{localize("待办保存在当前设备；未填写时间时不会触发定时提醒。", "Tasks stay on this device. Timed reminders require a time.")}</small>
             <div className="calendar-todo-modal-actions">
-              <button type="button" className="secondary-button" onClick={() => setTodoDialogDate(undefined)}>{t("取消")}</button>
-              <button type="submit" className="primary-button" disabled={!todoTitle.trim()}>{localize("添加待办", "Add task")}</button>
+              <button type="button" className="secondary-button" onClick={closeTodoDialog}>{t("取消")}</button>
+              <button type="submit" className="primary-button" disabled={!todoTitle.trim()}>
+                {localize(editingTodoId ? "保存修改" : "添加待办", editingTodoId ? "Save changes" : "Add task")}
+              </button>
             </div>
           </form>
         </Modal>,
@@ -1057,6 +1641,22 @@ function calendarPriorityLabel(priority: WidgetTodoPriority, locale: AppLocale) 
   return priority === "high" ? "高优先级" : priority === "medium" ? "中优先级" : "低优先级";
 }
 
+function calendarTodoCountLabel(count: number, locale: AppLocale) {
+  if (locale === "zh-CN") return `${count} 项`;
+  if (locale === "zh-TW") return `${count} 項`;
+  if (locale === "ja") return `${count}件`;
+  if (locale === "ko") return `${count}개`;
+  return `${count} ${count === 1 ? "task" : "tasks"}`;
+}
+
+function calendarMoreTodosLabel(count: number, locale: AppLocale) {
+  if (locale === "zh-CN") return `还有 ${count} 项`;
+  if (locale === "zh-TW") return `還有 ${count} 項`;
+  if (locale === "ja") return `ほか ${count}件`;
+  if (locale === "ko") return `${count}개 더 있음`;
+  return `${count} more`;
+}
+
 function isCalendarReminderActive(todo: WidgetTodo, now: Date) {
   if (todo.completed || !todo.time || todo.reminderMinutes <= 0) return false;
   const dueAt = new Date(`${todo.date}T${todo.time}:00`);
@@ -1075,43 +1675,167 @@ function WorldClockWidget({
   preferences: WidgetPreferences;
 }) {
   const { locale, localize } = useI18n();
+  const [scrubberOpen, setScrubberOpen] = useState(false);
+  const [offsetMinutes, setOffsetMinutes] = useState(0);
+  const [copiedId, setCopiedId] = useState<string>();
   const clocks = preferences.worldClock.clockIds
     .map((id) => WORLD_CLOCKS.find((clock) => clock.id === id))
     .filter((clock): clock is (typeof WORLD_CLOCKS)[number] => Boolean(clock));
   const hour12 = preferences.worldClock.hourCycle === "auto"
     ? undefined
     : preferences.worldClock.hourCycle === "12";
+  const showRelative = preferences.worldClock.showRelativeOffset ?? true;
+  const effectiveNow = useMemo(
+    () => (offsetMinutes === 0 ? now : new Date(now.getTime() + offsetMinutes * 60_000)),
+    [now, offsetMinutes],
+  );
+  const localZone = useMemo(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    [],
+  );
+
+  function copyClockTime(clock: (typeof WORLD_CLOCKS)[number], formattedTime: string, dayText: string) {
+    const cityName = localize(clock.city, clock.cityEn);
+    const payload = `${cityName} ${formattedTime} (${dayText})`;
+    void navigator.clipboard?.writeText(payload).catch(() => undefined);
+    setCopiedId(clock.id);
+    window.setTimeout(() => {
+      setCopiedId((current) => (current === clock.id ? undefined : current));
+    }, 1200);
+  }
+
   return (
-    <div className={`world-clock-widget widget-body is-${preferences.worldClock.style}`}>
-      {clocks.map((clock) => {
-        const time = new Intl.DateTimeFormat(locale, {
-          timeZone: clock.zone,
-          hour: "2-digit",
-          minute: "2-digit",
-          second: size === "large" ? "2-digit" : undefined,
-          hour12,
-        }).format(now);
-        const day = new Intl.DateTimeFormat(locale, {
-          timeZone: clock.zone,
-          weekday: "short",
-          month: "numeric",
-          day: "numeric",
-        }).format(now);
-        const angles = clockHandAngles(now, clock.zone);
-        return (
-          <div key={clock.id}>
-            <span><b>{clock.flag}</b>{localize(clock.city, clock.cityEn)}</span>
-            {preferences.worldClock.style === "analog" ? (
-              <span className="analog-clock" aria-label={time}>
-                <i className="analog-hour" style={{ transform: `rotate(${angles.hour}deg)` }} />
-                <i className="analog-minute" style={{ transform: `rotate(${angles.minute}deg)` }} />
-                <i className="analog-second" style={{ transform: `rotate(${angles.second}deg)` }} />
-              </span>
-            ) : <strong>{time}</strong>}
-            {preferences.worldClock.showDate && <small>{day}</small>}
-          </div>
-        );
-      })}
+    <div
+      className={`world-clock-shell widget-body${offsetMinutes !== 0 ? " is-scrubbing" : ""}`}
+    >
+      <div className="world-clock-toolbar">
+        <button
+          type="button"
+          className={`world-clock-scrub-toggle${scrubberOpen || offsetMinutes !== 0 ? " is-active" : ""}`}
+          onClick={() => setScrubberOpen((open) => !open)}
+          aria-expanded={scrubberOpen}
+          aria-label={localize("时差推演", "Time shift converter")}
+        >
+          <ClockClockwise size={13} />
+          <span>
+            {offsetMinutes === 0
+              ? localize("时差推演", "Time shift")
+              : `${offsetMinutes > 0 ? "+" : ""}${formatHoursDelta(offsetMinutes / 60)}`}
+          </span>
+        </button>
+        {offsetMinutes !== 0 && (
+          <button
+            type="button"
+            className="world-clock-reset-btn"
+            onClick={() => setOffsetMinutes(0)}
+          >
+            {localize("回到现在", "Now")}
+          </button>
+        )}
+      </div>
+
+      {scrubberOpen && (
+        <div className="world-clock-scrubber" role="region" aria-label={localize("时差推演滑块", "Time shift slider")}>
+          <button
+            type="button"
+            aria-label={localize("减少 1 小时", "Minus 1 hour")}
+            onClick={() => setOffsetMinutes((value) => Math.max(-720, value - 60))}
+          >
+            -1h
+          </button>
+          <input
+            type="range"
+            min={-720}
+            max={720}
+            step={30}
+            value={offsetMinutes}
+            aria-label={localize("调整偏移小时", "Adjust hour offset")}
+            onChange={(event) => setOffsetMinutes(Number(event.target.value))}
+          />
+          <button
+            type="button"
+            aria-label={localize("增加 1 小时", "Plus 1 hour")}
+            onClick={() => setOffsetMinutes((value) => Math.min(720, value + 60))}
+          >
+            +1h
+          </button>
+        </div>
+      )}
+
+      <div
+        className={`world-clock-widget is-${preferences.worldClock.style}`}
+        data-clock-count={clocks.length}
+      >
+        {clocks.map((clock) => {
+          const time = new Intl.DateTimeFormat(locale, {
+            timeZone: clock.zone,
+            hour: "2-digit",
+            minute: "2-digit",
+            second: size === "large" && offsetMinutes === 0 ? "2-digit" : undefined,
+            hour12,
+          }).format(effectiveNow);
+          const day = new Intl.DateTimeFormat(locale, {
+            timeZone: clock.zone,
+            weekday: "short",
+            month: "numeric",
+            day: "numeric",
+          }).format(effectiveNow);
+          const { hour: cityHour } = clockTimeParts(effectiveNow, clock.zone);
+          const isDaytime = cityHour >= 6 && cityHour < 18;
+          const relativeLabel = showRelative
+            ? formatTimezoneRelativeLabel(effectiveNow, clock.zone, localZone, locale)
+            : undefined;
+          const angles = clockHandAngles(effectiveNow, clock.zone);
+          const isCopied = copiedId === clock.id;
+          return (
+            <button
+              type="button"
+              key={clock.id}
+              className={`world-clock-card ${isDaytime ? "is-day" : "is-night"}${isCopied ? " is-copied" : ""}`}
+              onClick={() => copyClockTime(clock, time, day)}
+              title={localize("点击复制该城市时间", "Click to copy city time")}
+            >
+              <div className="world-clock-card-head">
+                <span className="world-clock-city">
+                  <b>{clock.flag}</b>
+                  <em>{localize(clock.city, clock.cityEn)}</em>
+                </span>
+                {showRelative && (
+                  <span className="world-clock-phase" aria-hidden="true">
+                    {isDaytime ? <Sun size={12} weight="fill" /> : <MoonStars size={12} weight="fill" />}
+                  </span>
+                )}
+              </div>
+              {preferences.worldClock.style === "analog" ? (
+                <div className="world-clock-analog-body">
+                  <span className="analog-clock" aria-label={time}>
+                    <i className="analog-hour" style={{ transform: `rotate(${angles.hour}deg)` }} />
+                    <i className="analog-minute" style={{ transform: `rotate(${angles.minute}deg)` }} />
+                    <i className="analog-second" style={{ transform: `rotate(${angles.second}deg)` }} />
+                  </span>
+                  <strong className="world-clock-analog-digital">{time}</strong>
+                </div>
+              ) : (
+                <strong className="world-clock-time">{time}</strong>
+              )}
+              {(preferences.worldClock.showDate || relativeLabel || isCopied) && (
+                <small className="world-clock-meta">
+                  {isCopied ? (
+                    <span className="world-clock-copied">
+                      <Check size={11} weight="bold" /> {localize("已复制", "Copied")}
+                    </span>
+                  ) : (
+                    <>
+                      {relativeLabel && <span className="world-clock-offset">{relativeLabel}</span>}
+                      {preferences.worldClock.showDate && <span>{day}</span>}
+                    </>
+                  )}
+                </small>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1119,23 +1843,41 @@ function WorldClockWidget({
 function CurrencyWidget({
   size,
   preferences,
+  onPreferencesChange,
   preview = false,
 }: {
   size: WidgetSize;
   preferences: WidgetPreferences;
+  onPreferencesChange(next: WidgetPreferences): void;
   preview?: boolean;
 }) {
-  const { locale, t } = useI18n();
+  const { locale, t, localize } = useI18n();
   const [base, setBase] = useState<WidgetCurrencyCode>(preferences.currency.base);
-  const [amount, setAmount] = useState("100");
+  const [amount, setAmount] = useState(() => String(preferences.currency.defaultAmount ?? 100));
+  const [activeEdit, setActiveEdit] = useState<{ code: WidgetCurrencyCode; raw: string }>();
   const [rates, setRates] = useState<CurrencyRate[]>([]);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
-  const quotes = preferences.currency.quotes.filter((quote) => quote !== base);
-  if (quotes.length === 0 && preferences.currency.base !== base) {
-    quotes.push(preferences.currency.base);
-  }
-  useEffect(() => setBase(preferences.currency.base), [preferences.currency.base]);
+  const [copiedCode, setCopiedCode] = useState<WidgetCurrencyCode>();
+  const quotes = useMemo(() => {
+    const next = preferences.currency.quotes.filter((quote) => quote !== base);
+    if (next.length === 0 && preferences.currency.base !== base) {
+      next.push(preferences.currency.base);
+    }
+    return next;
+  }, [base, preferences.currency.base, preferences.currency.quotes]);
+
+  useEffect(() => {
+    setBase(preferences.currency.base);
+    setActiveEdit(undefined);
+  }, [preferences.currency.base]);
+
+  useEffect(() => {
+    setAmount(String(preferences.currency.defaultAmount ?? 100));
+    setActiveEdit(undefined);
+  }, [preferences.currency.defaultAmount]);
+
   async function authorizeAndReload() {
     const serviceUrl = preferences.currency.provider === "custom"
       ? preferences.currency.customEndpoint
@@ -1146,123 +1888,621 @@ function CurrencyWidget({
     }
     setReload((value) => value + 1);
   }
+
   useEffect(() => {
     if (preview) {
       setError("");
+      setLoading(false);
       setRates(buildPreviewCurrencyRates(base, quotes));
       return;
     }
     let active = true;
     setError("");
-    setRates([]);
+    setLoading(true);
     void loadCurrencyRates(base, quotes, reload > 0, {
       provider: preferences.currency.provider,
       customEndpoint: preferences.currency.customEndpoint,
     })
       .then((value) => active && setRates(value))
-      .catch((reason) => active && setError(readableError(reason, locale)));
+      .catch((reason) => active && setError(readableError(reason, locale)))
+      .finally(() => active && setLoading(false));
     return () => { active = false; };
   }, [base, quotes.join(","), preferences.currency.provider, preferences.currency.customEndpoint, preview, reload]);
+
+  const baseInfo = WIDGET_CURRENCIES.find((item) => item.code === base);
   const numericAmount = Math.max(0, Number(amount) || 0);
+  const effectiveSourceCode = activeEdit?.code ?? base;
+  const effectiveSourceAmount = activeEdit
+    ? Math.max(0, Number(activeEdit.raw) || 0)
+    : numericAmount;
+  const fractionDigits = size === "large" ? 4 : 2;
+
+  function handleBaseAmountChange(raw: string) {
+    const cleaned = sanitizeDecimalInput(raw);
+    setActiveEdit(undefined);
+    setAmount(cleaned);
+    const parsed = Number(cleaned);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed !== preferences.currency.defaultAmount) {
+      onPreferencesChange({
+        ...preferences,
+        currency: { ...preferences.currency, defaultAmount: parsed },
+      });
+    }
+  }
+
+  function handleQuoteAmountChange(quote: WidgetCurrencyCode, raw: string) {
+    const cleaned = sanitizeDecimalInput(raw);
+    setActiveEdit({ code: quote, raw: cleaned });
+    const parsed = Math.max(0, Number(cleaned) || 0);
+    const convertedBase = convertWithRateMatrix(parsed, quote, base, base, rates);
+    if (convertedBase !== undefined) {
+      setAmount(formatEditableNumber(convertedBase, fractionDigits));
+    }
+  }
+
+  function swapToBase(targetCode: WidgetCurrencyCode) {
+    if (targetCode === base) return;
+    const nextQuotes = [base, ...quotes.filter((code) => code !== targetCode)];
+    const currentValueInTarget = convertWithRateMatrix(
+      effectiveSourceAmount,
+      effectiveSourceCode,
+      targetCode,
+      base,
+      rates,
+    );
+    const nextRates: CurrencyRate[] = nextQuotes
+      .map((quote) => {
+        const rate = convertWithRateMatrix(1, targetCode, quote, base, rates);
+        if (rate === undefined) return undefined;
+        return {
+          base: targetCode,
+          quote,
+          rate,
+          date: rates[0]?.date ?? "",
+        };
+      })
+      .filter((item): item is CurrencyRate => Boolean(item));
+    if (nextRates.length > 0) setRates(nextRates);
+    setBase(targetCode);
+    setActiveEdit(undefined);
+    if (currentValueInTarget !== undefined && currentValueInTarget > 0) {
+      setAmount(formatEditableNumber(currentValueInTarget, fractionDigits));
+    }
+    onPreferencesChange({
+      ...preferences,
+      currency: {
+        ...preferences.currency,
+        base: targetCode,
+        quotes: nextQuotes,
+      },
+      currencyBase: targetCode,
+      currencyQuote: nextQuotes[0] ?? base,
+    });
+  }
+
+  function copyValue(code: WidgetCurrencyCode, formatted: string) {
+    void navigator.clipboard?.writeText(formatted).catch(() => undefined);
+    setCopiedCode(code);
+    window.setTimeout(() => {
+      setCopiedCode((current) => (current === code ? undefined : current));
+    }, 1200);
+  }
+
+  const baseDisplayValue =
+    activeEdit && activeEdit.code !== base
+      ? (() => {
+          const val = convertWithRateMatrix(effectiveSourceAmount, effectiveSourceCode, base, base, rates);
+          return val !== undefined ? formatEditableNumber(val, fractionDigits) : amount;
+        })()
+      : amount;
+
+  const quickPresets = [
+    { label: "1", value: "1" },
+    { label: "100", value: "100" },
+    { label: "1k", value: "1000" },
+    { label: locale === "zh-CN" || locale === "zh-TW" ? "1万" : "10k", value: "10000" },
+  ];
+
   return (
     <div className="currency-widget widget-body">
       <div className="currency-row">
-        <input aria-label={t("换算金额")} inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ""))} />
-        <select aria-label={t("源货币")} value={base} onChange={(event) => setBase(event.target.value as WidgetCurrencyCode)}>
-          {WIDGET_CURRENCIES.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
+        <span className="currency-base-symbol" aria-hidden="true">
+          {baseInfo?.symbol ?? base}
+        </span>
+        <input
+          aria-label={t("换算金额")}
+          inputMode="decimal"
+          value={baseDisplayValue}
+          onChange={(event) => handleBaseAmountChange(event.target.value)}
+        />
+        <select
+          aria-label={t("源货币")}
+          value={base}
+          onChange={(event) => {
+            const nextBase = event.target.value as WidgetCurrencyCode;
+            const nextQuotes = preferences.currency.quotes.filter((quote) => quote !== nextBase);
+            if (nextQuotes.length === 0) nextQuotes.push(nextBase === "USD" ? "CNY" : "USD");
+            setBase(nextBase);
+            setActiveEdit(undefined);
+            onPreferencesChange({
+              ...preferences,
+              currency: { ...preferences.currency, base: nextBase, quotes: nextQuotes },
+              currencyBase: nextBase,
+              currencyQuote: nextQuotes[0]!,
+            });
+          }}
+        >
+          {WIDGET_CURRENCIES.map((currency) => (
+            <option key={currency.code} value={currency.code}>
+              {currency.code} · {localize(currency.label, currency.labelEn)}
+            </option>
+          ))}
         </select>
+        <button
+          type="button"
+          className={`widget-mini-refresh${loading ? " is-spinning" : ""}`}
+          onClick={() => void authorizeAndReload()}
+          aria-label={localize("刷新汇率", "Refresh exchange rates")}
+          title={localize("刷新汇率", "Refresh exchange rates")}
+        >
+          <ArrowClockwise size={13} />
+        </button>
       </div>
+
+      <div className="currency-presets" role="group" aria-label={localize("快捷金额", "Quick amounts")}>
+        {quickPresets.map((preset) => (
+          <button
+            key={preset.value}
+            type="button"
+            className={baseDisplayValue === preset.value ? "is-active" : ""}
+            onClick={() => handleBaseAmountChange(preset.value)}
+          >
+            {preset.label}
+          </button>
+        ))}
+        <span className="currency-date-tag">
+          {rates[0]?.date ?? (loading ? t("加载中") : "")}
+        </span>
+      </div>
+
       <div className="currency-results" aria-label={t("目标货币")}>
         {quotes.map((quote) => {
+          const quoteInfo = WIDGET_CURRENCIES.find((item) => item.code === quote);
           const rate = rates.find((item) => item.quote === quote);
+          const computed = convertWithRateMatrix(
+            effectiveSourceAmount,
+            effectiveSourceCode,
+            quote,
+            base,
+            rates,
+          );
+          const isEditingThis = activeEdit?.code === quote;
+          const displayInputValue = isEditingThis
+            ? activeEdit.raw
+            : computed !== undefined
+              ? formatEditableNumber(computed, fractionDigits)
+              : "";
+          const formattedCopy = computed !== undefined
+            ? computed.toLocaleString(locale, { maximumFractionDigits: fractionDigits })
+            : "";
+          const rateHint = rate
+            ? rate.rate < 0.5 && rate.rate > 0
+              ? `1 ${quote} = ${(1 / rate.rate).toFixed(4)} ${base}`
+              : `1 ${base} = ${rate.rate.toFixed(4)} ${quote}`
+            : undefined;
           return (
-            <div className="currency-result" key={quote}>
-              <strong>{rate ? (numericAmount * rate.rate).toLocaleString(locale, { maximumFractionDigits: size === "large" ? 4 : 2 }) : "—"}</strong>
-              <span>{quote}</span>
-              {rate && <small>1 {base} = {rate.rate.toFixed(4)}</small>}
+            <div
+              className={`currency-result${isEditingThis ? " is-editing" : ""}`}
+              key={quote}
+            >
+              <div className="currency-result-head">
+                <span className="currency-code-pill">
+                  <b>{quoteInfo?.symbol ?? ""}</b>
+                  <span>{quote}</span>
+                  <em>{quoteInfo ? localize(quoteInfo.label, quoteInfo.labelEn) : ""}</em>
+                </span>
+                <div className="currency-result-actions">
+                  <button
+                    type="button"
+                    aria-label={`${localize("设为主币种", "Set as base")} ${quote}`}
+                    title={localize("互换为主币种", "Swap as base currency")}
+                    onClick={() => swapToBase(quote)}
+                  >
+                    <ArrowsLeftRight size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${localize("复制", "Copy")} ${quote}`}
+                    title={localize("复制换算结果", "Copy converted amount")}
+                    disabled={!formattedCopy}
+                    onClick={() => copyValue(quote, formattedCopy)}
+                  >
+                    {copiedCode === quote ? <Check size={12} weight="bold" /> : <Copy size={12} />}
+                  </button>
+                </div>
+              </div>
+              <input
+                className="currency-result-input"
+                aria-label={`${quote} ${localize("换算结果", "converted amount")}`}
+                inputMode="decimal"
+                placeholder="—"
+                value={displayInputValue}
+                onChange={(event) => handleQuoteAmountChange(quote, event.target.value)}
+              />
+              {rateHint && <small>{rateHint}</small>}
             </div>
           );
         })}
       </div>
-      {error ? (
-        <button className="widget-inline-error" onClick={() => void authorizeAndReload()}><ArrowClockwise size={13} /> {error}</button>
-      ) : (
-        <small className="currency-caption">{rates[0]?.date ?? t("加载中")} · {quotes.length} {locale === "zh-CN" ? "种目标货币" : "currencies"}</small>
+
+      {error && (
+        <button className="widget-inline-error" onClick={() => void authorizeAndReload()}>
+          <ArrowClockwise size={13} /> {error}
+        </button>
       )}
     </div>
   );
 }
 
 function HotSearchWidget({
+  size,
   preferences,
+  onPreferencesChange,
   onOpen,
   preview = false,
+  previewScenario = "normal",
 }: {
+  size: WidgetSize;
   preferences: WidgetPreferences;
+  onPreferencesChange(next: WidgetPreferences): void;
   onOpen(url: string): void;
   preview?: boolean;
+  previewScenario?: WidgetPreviewScenario;
 }) {
-  const { locale, t } = useI18n();
+  const { locale, t, localize } = useI18n();
   const [platform, setPlatform] = useState<HotSearchPlatform>(preferences.hotSearch.defaultPlatform);
-  const [feed, setFeed] = useState<HotSearchFeed>();
+  const [groupFilter, setGroupFilter] = useState<"all" | "china" | "global" | "seo">("all");
+  const [keyword, setKeyword] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const previousDefaultPlatform = useRef(preferences.hotSearch.defaultPlatform);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [feed, setFeed] = useState<HotSearchFeed>(() =>
+    peekCachedHotSearchFeed(preferences.hotSearch.defaultPlatform, preferences.hotSearch.itemLimit, {
+      googleTrendsGeo: preferences.hotSearch.googleTrendsGeo,
+    }) as HotSearchFeed,
+  );
+  const [loading, setLoading] = useState(false);
+  const [needsPermission, setNeedsPermission] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+
+  const enabledPlatforms = useMemo(
+    () => HOT_SEARCH_PLATFORMS.filter(({ id }) => preferences.hotSearch.platforms.includes(id)),
+    [preferences.hotSearch.platforms],
+  );
+  const availableGroups = useMemo(
+    () => [...new Set(enabledPlatforms.map((item) => item.group))],
+    [enabledPlatforms],
+  );
+  const visiblePlatforms = useMemo(
+    () =>
+      groupFilter === "all"
+        ? enabledPlatforms
+        : enabledPlatforms.filter((item) => item.group === groupFilter),
+    [enabledPlatforms, groupFilter],
+  );
+
   useEffect(() => {
-    if (!preferences.hotSearch.platforms.includes(platform)) {
-      setPlatform(preferences.hotSearch.defaultPlatform);
+    const defaultChanged = previousDefaultPlatform.current !== preferences.hotSearch.defaultPlatform;
+    previousDefaultPlatform.current = preferences.hotSearch.defaultPlatform;
+    setPlatform((current) => (
+      defaultChanged || !preferences.hotSearch.platforms.includes(current)
+        ? preferences.hotSearch.defaultPlatform
+        : current
+    ));
+  }, [preferences.hotSearch.defaultPlatform, preferences.hotSearch.platforms]);
+
+  useEffect(() => {
+    if (groupFilter !== "all" && !availableGroups.includes(groupFilter)) {
+      setGroupFilter("all");
     }
-  }, [platform, preferences.hotSearch.defaultPlatform, preferences.hotSearch.platforms]);
+  }, [availableGroups, groupFilter]);
+
   async function selectPlatform(next: HotSearchPlatform) {
-    if (!(await requestHostPermissions(hotSearchServiceUrls(next)))) {
+    const urls = hotSearchServiceUrls(next);
+    const permitted = await hasHostPermission(urls[0]!);
+    if (!permitted && !(await requestHostPermissions(urls))) {
+      setNeedsPermission(true);
       setError(t("未获得该榜单服务域名授权"));
       return;
     }
+    setNeedsPermission(false);
+    setError("");
     setPlatform(next);
     if (next === platform) setReload((value) => value + 1);
   }
-  async function authorizeAndReload() {
+
+  async function authorizeAllEnabled() {
+    const urls = allHotSearchServiceUrls(preferences.hotSearch.platforms);
+    if (!(await requestHostPermissions(urls))) {
+      setError(t("未获得该榜单服务域名授权"));
+      return;
+    }
+    setNeedsPermission(false);
+    setError("");
+    setReload((value) => value + 1);
+  }
+
+  async function authorizeCurrentAndReload() {
     if (!(await requestHostPermissions(hotSearchServiceUrls(platform)))) {
       setError(t("未获得该榜单服务域名授权"));
       return;
     }
+    setNeedsPermission(false);
+    setError("");
     setReload((value) => value + 1);
   }
+
   useEffect(() => {
-    if (preview) {
+    if (preview && previewScenario !== "normal") {
+      setNeedsPermission(false);
+      setLoading(false);
       setFeed(buildPreviewHotSearchFeed(platform, preferences.hotSearch.itemLimit, locale));
       setError("");
       return;
     }
     let active = true;
-    setFeed(undefined);
+    const cached = peekCachedHotSearchFeed(platform, preferences.hotSearch.itemLimit, {
+      googleTrendsGeo: preferences.hotSearch.googleTrendsGeo,
+    });
+    if (cached) {
+      setFeed(cached);
+    } else {
+      setFeed(undefined as unknown as HotSearchFeed);
+    }
     setError("");
-    void loadHotSearchFeed(platform, reload > 0, preferences.hotSearch.itemLimit)
-      .then((value) => active && setFeed(value))
-      .catch((reason) => active && setError(readableError(reason, locale)));
+    setLoading(true);
+
+    void (async () => {
+      const targetUrl = hotSearchServiceUrls(platform)[0]!;
+      const permitted = await hasHostPermission(targetUrl);
+      if (!active) return;
+      if (!permitted && !cached) {
+        setNeedsPermission(true);
+        setLoading(false);
+        return;
+      }
+      setNeedsPermission(false);
+      try {
+        const value = await loadHotSearchFeed(platform, reload > 0, preferences.hotSearch.itemLimit, {
+          googleTrendsGeo: preferences.hotSearch.googleTrendsGeo,
+        });
+        if (active) {
+          setFeed(value);
+          setError("");
+        }
+      } catch (reason) {
+        if (active) {
+          if (!permitted) setNeedsPermission(true);
+          else setError(readableError(reason, locale));
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+
     return () => { active = false; };
-  }, [platform, preferences.hotSearch.itemLimit, locale, preview, reload]);
-  const labels: Array<[HotSearchPlatform, string]> = ([
-    ["baidu", locale === "zh-CN" || locale === "zh-TW" ? "百度" : "Baidu"],
-    ["bilibili", locale === "zh-CN" || locale === "zh-TW" ? "B站" : "Bilibili"],
-    ["github", "GitHub"],
-    ["hacker-news", "HN"],
-  ] as Array<[HotSearchPlatform, string]>).filter(([id]) => preferences.hotSearch.platforms.includes(id));
+  }, [platform, preferences.hotSearch.googleTrendsGeo, preferences.hotSearch.itemLimit, locale, preview, previewScenario, reload]);
+
+  function handleGroupSwitch(nextGroup: "all" | "china" | "global" | "seo") {
+    setGroupFilter(nextGroup);
+    if (nextGroup !== "all") {
+      const firstInGroup = enabledPlatforms.find((item) => item.group === nextGroup);
+      if (firstInGroup && firstInGroup.group !== enabledPlatforms.find((item) => item.id === platform)?.group) {
+        setPlatform(firstInGroup.id);
+      }
+    }
+  }
+
+  function scrollPlatforms(delta: number) {
+    tabsRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  }
+
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const visibleItems = useMemo(() => {
+    const items = feed?.items ?? [];
+    if (!normalizedKeyword) return items;
+    return items.filter((item) => item.title.toLowerCase().includes(normalizedKeyword));
+  }, [feed?.items, normalizedKeyword]);
+
+  const freshnessText = feed?.updatedAt ? formatFreshness(feed.updatedAt, locale) : "";
+
   return (
-    <div className="hot-search-widget widget-body">
-      <div className="hot-platforms">
-        {labels.map(([id, label]) => (
-          <button type="button" key={id} className={platform === id ? "is-active" : ""} onClick={() => void selectPlatform(id)}>{label}</button>
-        ))}
+    <div className={`hot-search-widget widget-body is-${size}`}>
+      <div className="hot-search-controls">
+        {availableGroups.length > 1 && (
+          <div className="hot-group-filters" role="group" aria-label={localize("榜单分组", "Feed categories")}>
+            {(
+              [
+                ["all", "全部", "All"],
+                ["china", "国内", "China"],
+                ["global", "全球", "Global"],
+                ["seo", "SEO", "SEO"],
+              ] as const
+            )
+              .filter(([id]) => id === "all" || availableGroups.includes(id))
+              .map(([id, zh, en]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={groupFilter === id ? "is-active" : ""}
+                  aria-pressed={groupFilter === id}
+                  onClick={() => handleGroupSwitch(id)}
+                >
+                  {localize(zh, en)}
+                </button>
+              ))}
+          </div>
+        )}
+        <div className="hot-search-meta-actions">
+          {platform === "google-trends" && (
+            <select
+              className="hot-geo-select"
+              aria-label={localize("Google Trends 地区", "Google Trends region")}
+              value={preferences.hotSearch.googleTrendsGeo}
+              onChange={(event) =>
+                onPreferencesChange({
+                  ...preferences,
+                  hotSearch: {
+                    ...preferences.hotSearch,
+                    googleTrendsGeo: event.target.value as WidgetGoogleTrendsGeo,
+                  },
+                })
+              }
+            >
+              {GOOGLE_TRENDS_REGIONS.map((region) => (
+                <option key={region.code} value={region.code}>
+                  {region.code} · {localize(region.label, region.labelEn)}
+                </option>
+              ))}
+            </select>
+          )}
+          {freshnessText && <small className="hot-freshness">{freshnessText}</small>}
+          {feed && feed.items.length > 8 && (
+            <button
+              type="button"
+              className={`widget-mini-refresh${filterOpen ? " is-active" : ""}`}
+              onClick={() => {
+                setFilterOpen((open) => {
+                  if (open) setKeyword("");
+                  return !open;
+                });
+              }}
+              aria-label={localize("筛选榜单关键词", "Filter trending items")}
+              title={localize("筛选关键词", "Filter keywords")}
+            >
+              <MagnifyingGlass size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`widget-mini-refresh${loading ? " is-spinning" : ""}`}
+            onClick={() => void authorizeCurrentAndReload()}
+            aria-label={localize("刷新当前榜单", "Refresh trending list")}
+            title={localize("刷新当前榜单", "Refresh trending list")}
+          >
+            <ArrowClockwise size={13} />
+          </button>
+        </div>
       </div>
-      {error ? <WidgetError message={error} onRetry={authorizeAndReload} /> : !feed ? <WidgetLoading label={t("正在读取榜单…")} /> : (
-        <ol className="hot-search-list">
-          {feed.items.map((item, index) => (
-            <li key={item.id}>
-              <button type="button" onClick={() => onOpen(item.url)}>
-                <b>{index + 1}</b><span>{item.title}</span>{item.metric && <small>{item.metric}</small>}
-              </button>
-            </li>
+
+      <div className="hot-platforms-bar">
+        {visiblePlatforms.length > 4 && (
+          <button
+            type="button"
+            className="hot-platforms-nav"
+            aria-label={localize("向左滚动平台", "Scroll platforms left")}
+            onClick={() => scrollPlatforms(-140)}
+          >
+            <CaretLeft size={12} />
+          </button>
+        )}
+        <div
+          ref={tabsRef}
+          className="hot-platforms"
+          role="group"
+          aria-label={localize("热搜平台", "Trending platforms")}
+          onWheel={(event) => {
+            if (!tabsRef.current) return;
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && tabsRef.current.scrollWidth > tabsRef.current.clientWidth) {
+              event.preventDefault();
+              event.stopPropagation();
+              tabsRef.current.scrollLeft += event.deltaY;
+            }
+          }}
+        >
+          {visiblePlatforms.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={platform === item.id ? "is-active" : ""}
+              aria-pressed={platform === item.id}
+              title={localize(item.label, item.labelEn)}
+              onClick={() => void selectPlatform(item.id)}
+            >
+              {localize(item.shortLabel, item.shortLabelEn)}
+            </button>
           ))}
+        </div>
+        {visiblePlatforms.length > 4 && (
+          <button
+            type="button"
+            className="hot-platforms-nav"
+            aria-label={localize("向右滚动平台", "Scroll platforms right")}
+            onClick={() => scrollPlatforms(140)}
+          >
+            <CaretRight size={12} />
+          </button>
+        )}
+      </div>
+
+      {filterOpen && (
+        <div className="hot-filter-row">
+          <MagnifyingGlass size={12} />
+          <input
+            aria-label={localize("输入关键词过滤热搜", "Filter trending list by keyword")}
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder={localize("输入关键词筛选…", "Filter by keyword…")}
+          />
+          {keyword && (
+            <button type="button" onClick={() => setKeyword("")} aria-label={localize("清空筛选", "Clear filter")}>
+              <X size={11} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {needsPermission && !feed ? (
+        <div className="hot-permission-card">
+          <ShieldCheck size={22} weight="duotone" />
+          <strong>{localize("需要授权公开榜单域名", "Permission needed for public feeds")}</strong>
+          <span>
+            {localize(
+              "按需授权后即可秒切全部已启用热搜平台，不携带任何登录 Cookie。",
+              "Grant access once to switch smoothly across enabled public feeds with no cookies.",
+            )}
+          </span>
+          <div className="hot-permission-actions">
+            <button type="button" className="hot-permission-primary" onClick={() => void authorizeAllEnabled()}>
+              {localize("一键授权全部已启用榜单", "Allow all enabled feeds")}
+            </button>
+            <button type="button" className="hot-permission-secondary" onClick={() => void authorizeCurrentAndReload()}>
+              {localize("仅授权当前榜单", "Allow current only")}
+            </button>
+          </div>
+        </div>
+      ) : error && !feed ? (
+        <WidgetError message={error} onRetry={authorizeCurrentAndReload} />
+      ) : !feed ? (
+        <WidgetLoading label={t("正在读取榜单…")} />
+      ) : (
+        <ol className="hot-search-list" aria-label={localize("热搜榜单", "Trending list")} onWheel={(event) => event.stopPropagation()}>
+          {visibleItems.length === 0 ? (
+            <li className="hot-search-empty">
+              {localize("没有匹配该关键词的条目", "No items match this filter")}
+            </li>
+          ) : (
+            visibleItems.map((item, index) => (
+              <li key={item.id}>
+                <button type="button" onClick={() => onOpen(item.url)} title={item.title}>
+                  <b>{index + 1}</b>
+                  <span>{item.title}</span>
+                  {item.metric && <small>{item.metric}</small>}
+                </button>
+              </li>
+            ))
+          )}
         </ol>
       )}
     </div>
@@ -1511,9 +2751,12 @@ function isoWeekNumber(date: Date) {
   return Math.ceil((((value.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
 }
 
-function clockHandAngles(date: Date, timeZone: string) {
+function clockTimeParts(date: Date, timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
     hour: "numeric",
     minute: "numeric",
     second: "numeric",
@@ -1521,9 +2764,18 @@ function clockHandAngles(date: Date, timeZone: string) {
   }).formatToParts(date);
   const numberPart = (type: Intl.DateTimeFormatPartTypes) =>
     Number(parts.find((part) => part.type === type)?.value ?? 0);
-  const hour = numberPart("hour");
-  const minute = numberPart("minute");
-  const second = numberPart("second");
+  return {
+    year: numberPart("year"),
+    month: numberPart("month"),
+    day: numberPart("day"),
+    hour: numberPart("hour"),
+    minute: numberPart("minute"),
+    second: numberPart("second"),
+  };
+}
+
+function clockHandAngles(date: Date, timeZone: string) {
+  const { hour, minute, second } = clockTimeParts(date, timeZone);
   return {
     hour: (hour % 12) * 30 + minute * 0.5,
     minute: minute * 6 + second * 0.1,
@@ -1531,15 +2783,99 @@ function clockHandAngles(date: Date, timeZone: string) {
   };
 }
 
-function weatherSymbol(code: number) {
-  if (code === 0) return "☀️";
-  if (code <= 3) return "⛅";
-  if (code <= 48) return "🌫️";
-  if (code <= 67) return "🌧️";
-  if (code <= 77) return "🌨️";
-  if (code <= 82) return "🌦️";
-  if (code <= 86) return "❄️";
-  return "⛈️";
+function formatHoursDelta(hours: number): string {
+  const rounded = Math.round(hours * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}h` : `${rounded.toFixed(1)}h`;
+}
+
+function formatTimezoneRelativeLabel(
+  date: Date,
+  targetZone: string,
+  localZone: string,
+  locale: AppLocale,
+): string {
+  const local = clockTimeParts(date, localZone);
+  const target = clockTimeParts(date, targetZone);
+  const localWall = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
+  const targetWall = Date.UTC(target.year, target.month - 1, target.day, target.hour, target.minute);
+  const diffHours = Math.round(((targetWall - localWall) / 3_600_000) * 2) / 2;
+  const localDay = Date.UTC(local.year, local.month - 1, local.day);
+  const targetDay = Date.UTC(target.year, target.month - 1, target.day);
+  const dayDelta = Math.round((targetDay - localDay) / 86_400_000);
+  const isZh = locale === "zh-CN" || locale === "zh-TW";
+  if (diffHours === 0) {
+    return locale === "zh-CN"
+      ? "本地"
+      : locale === "zh-TW"
+        ? "本地"
+        : locale === "ja"
+          ? "現地"
+          : locale === "ko"
+            ? "현지"
+            : "Local";
+  }
+  const offsetStr = `${diffHours > 0 ? "+" : ""}${formatHoursDelta(diffHours)}`;
+  if (dayDelta < 0) {
+    const prefix = isZh ? "昨天" : locale === "ja" ? "昨日" : locale === "ko" ? "어제" : "Yest";
+    return `${prefix} ${offsetStr}`;
+  }
+  if (dayDelta > 0) {
+    const prefix = isZh ? "明天" : locale === "ja" ? "明日" : locale === "ko" ? "내일" : "Tmrw";
+    return `${prefix} ${offsetStr}`;
+  }
+  return offsetStr;
+}
+
+function sanitizeDecimalInput(value: string): string {
+  const stripped = value.replace(/[^\d.]/g, "");
+  const [integer = "", ...rest] = stripped.split(".");
+  return rest.length > 0 ? `${integer}.${rest.join("")}` : integer;
+}
+
+function formatEditableNumber(value: number, maxDecimals: number): string {
+  if (!Number.isFinite(value)) return "";
+  const fixed = Number(value.toFixed(maxDecimals));
+  return String(fixed);
+}
+
+function formatFreshness(timestamp: number, locale: AppLocale): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  if (minutes < 1) {
+    return locale === "zh-CN"
+      ? "刚刚"
+      : locale === "zh-TW"
+        ? "剛剛"
+        : locale === "ja"
+          ? "たった今"
+          : locale === "ko"
+            ? "방금"
+            : "Now";
+  }
+  if (minutes < 60) {
+    return locale === "zh-CN" || locale === "zh-TW" ? `${minutes}m前` : `${minutes}m`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return locale === "zh-CN" || locale === "zh-TW" ? `${hours}h前` : `${hours}h`;
+}
+
+function weatherToneClass(code: number): string {
+  if (code === 0) return "is-clear";
+  if (code <= 3) return "is-cloudy";
+  if (code <= 48) return "is-fog";
+  if (code <= 67 || (code >= 80 && code <= 82)) return "is-rain";
+  if (code <= 77 || (code >= 85 && code <= 86)) return "is-snow";
+  return "is-storm";
+}
+
+function WeatherGlyph({ code, size = 24 }: { code: number; size?: number }) {
+  const props = { size, weight: "duotone" as const };
+  if (code === 0) return <Sun {...props} />;
+  if (code <= 2) return <CloudSun {...props} />;
+  if (code === 3) return <Cloud {...props} />;
+  if (code <= 48) return <CloudFog {...props} />;
+  if (code <= 67 || (code >= 80 && code <= 82)) return <CloudRain {...props} />;
+  if (code <= 77 || (code >= 85 && code <= 86)) return <CloudSnow {...props} />;
+  return <CloudLightning {...props} />;
 }
 
 function weatherLabel(code: number, locale: AppLocale) {

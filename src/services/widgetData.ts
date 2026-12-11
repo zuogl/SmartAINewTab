@@ -1,5 +1,6 @@
 import type {
   WidgetCurrencyCode,
+  WidgetGoogleTrendsGeo,
   WidgetHotSearchLimit,
   WidgetHotSearchPlatform,
 } from "@/domain/types";
@@ -11,6 +12,7 @@ const HOT_SEARCH_TTL = 10 * 60 * 1_000;
 const REQUEST_TIMEOUT = 9_000;
 
 export const WEATHER_SERVICE_URL = "https://api.open-meteo.com";
+export const WEATHER_GEOCODING_URL = "https://geocoding-api.open-meteo.com";
 export const CURRENCY_SERVICE_URL = "https://api.frankfurter.dev";
 
 export interface WeatherDay {
@@ -21,6 +23,22 @@ export interface WeatherDay {
   precipitationProbability: number;
 }
 
+export interface WeatherHour {
+  time: string;
+  temperature: number;
+  code: number;
+  precipitationProbability: number;
+}
+
+export interface GeocodedWeatherLocation {
+  id: string;
+  name: string;
+  country: string;
+  admin1?: string;
+  latitude: number;
+  longitude: number;
+}
+
 export interface WeatherForecast {
   temperature: number;
   apparentTemperature: number;
@@ -29,6 +47,7 @@ export interface WeatherForecast {
   code: number;
   updatedAt: string;
   days: WeatherDay[];
+  hours?: WeatherHour[];
   temperatureUnit: "°C" | "°F";
   windSpeedUnit: "km/h" | "mph";
 }
@@ -49,12 +68,26 @@ export interface CurrencyRate {
 
 export type HotSearchPlatform = WidgetHotSearchPlatform;
 
+export interface HotSearchRequestOptions {
+  googleTrendsGeo?: WidgetGoogleTrendsGeo;
+}
+
 export function hotSearchServiceUrls(platform: HotSearchPlatform): string[] {
   const urls: Record<HotSearchPlatform, string> = {
     baidu: "https://top.baidu.com",
     bilibili: "https://s.search.bilibili.com",
+    weibo: "https://rsshub.yfi.moe",
+    zhihu: "https://www.zhihu.com",
     github: "https://api.github.com",
     "hacker-news": "https://hacker-news.firebaseio.com",
+    "product-hunt": "https://www.producthunt.com",
+    "stack-overflow": "https://api.stackexchange.com",
+    "dev-community": "https://dev.to",
+    lobsters: "https://lobste.rs",
+    "google-trends": "https://trends.google.com",
+    "search-engine-land": "https://searchengineland.com",
+    "search-engine-journal": "https://www.searchenginejournal.com",
+    moz: "https://moz.com",
   };
   return [urls[platform]];
 }
@@ -70,6 +103,85 @@ export interface HotSearchFeed {
   platform: HotSearchPlatform;
   updatedAt: number;
   items: HotSearchItem[];
+}
+
+export function allHotSearchServiceUrls(
+  platforms: readonly HotSearchPlatform[],
+): string[] {
+  return [
+    ...new Set(platforms.flatMap((platform) => hotSearchServiceUrls(platform))),
+  ];
+}
+
+export function peekCachedHotSearchFeed(
+  platform: HotSearchPlatform,
+  itemLimit: WidgetHotSearchLimit = 10,
+  options: HotSearchRequestOptions = {},
+): HotSearchFeed | undefined {
+  const limit = itemLimit === "all" ? 50 : itemLimit;
+  const variant = platform === "google-trends" ? options.googleTrendsGeo ?? "US" : "default";
+  return readCache<HotSearchFeed>(`hot:${platform}:${variant}:${limit}`)?.value;
+}
+
+export function convertWithRateMatrix(
+  amount: number,
+  sourceCurrency: WidgetCurrencyCode,
+  targetCurrency: WidgetCurrencyCode,
+  base: WidgetCurrencyCode,
+  rates: readonly CurrencyRate[],
+): number | undefined {
+  if (!Number.isFinite(amount)) return undefined;
+  if (sourceCurrency === targetCurrency) return amount;
+  const rateFromBase = (code: WidgetCurrencyCode): number | undefined => {
+    if (code === base) return 1;
+    const found = rates.find((item) => item.quote === code && item.base === base);
+    return found && Number.isFinite(found.rate) && found.rate > 0 ? found.rate : undefined;
+  };
+  const sourceRate = rateFromBase(sourceCurrency);
+  const targetRate = rateFromBase(targetCurrency);
+  if (!sourceRate || !targetRate) return undefined;
+  return (amount / sourceRate) * targetRate;
+}
+
+export async function searchWeatherLocations(
+  query: string,
+  language = "zh",
+): Promise<GeocodedWeatherLocation[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const params = new URLSearchParams({
+    name: trimmed,
+    count: "6",
+    language: language.startsWith("zh") ? "zh" : language.slice(0, 2) || "en",
+    format: "json",
+  });
+  const payload = await requestJson<{
+    results?: Array<{
+      id?: number;
+      name?: string;
+      country?: string;
+      admin1?: string;
+      latitude?: number;
+      longitude?: number;
+    }>;
+  }>(`${WEATHER_GEOCODING_URL}/v1/search?${params}`);
+  return (payload.results ?? [])
+    .filter(
+      (item): item is Required<Pick<typeof item, "name" | "latitude" | "longitude">> & typeof item =>
+        Boolean(item.name) &&
+        typeof item.latitude === "number" &&
+        Number.isFinite(item.latitude) &&
+        typeof item.longitude === "number" &&
+        Number.isFinite(item.longitude),
+    )
+    .map((item) => ({
+      id: `geo-${item.id ?? `${item.latitude.toFixed(3)},${item.longitude.toFixed(3)}`}`,
+      name: item.name,
+      country: item.country ?? "",
+      admin1: item.admin1,
+      latitude: item.latitude,
+      longitude: item.longitude,
+    }));
 }
 
 export async function loadWeatherForecast(
@@ -92,9 +204,12 @@ export async function loadWeatherForecast(
       longitude: String(longitude),
       current:
         "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
+      hourly:
+        "temperature_2m,precipitation_probability,weather_code",
       daily:
         "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
       timezone: "auto",
+      forecast_hours: "24",
       forecast_days: String(Math.max(1, forecastDays + 1)),
       ...(units === "imperial"
         ? { temperature_unit: "fahrenheit", wind_speed_unit: "mph" }
@@ -110,6 +225,12 @@ export async function loadWeatherForecast(
         weather_code?: number;
         wind_speed_10m?: number;
       };
+      hourly?: {
+        time?: string[];
+        temperature_2m?: number[];
+        precipitation_probability?: number[];
+        weather_code?: number[];
+      };
       daily?: {
         time?: string[];
         weather_code?: number[];
@@ -124,6 +245,7 @@ export async function loadWeatherForecast(
       code?: number;
       updatedAt?: string;
       days?: WeatherDay[];
+      hours?: WeatherHour[];
     }>(`${endpoint}${separator}${params}`);
     if (provider === "custom" && typeof payload.temperature === "number") {
       return normalizeCustomWeather(payload, units, forecastDays);
@@ -136,6 +258,17 @@ export async function loadWeatherForecast(
     ) {
       throw new Error("天气服务返回了无法识别的数据");
     }
+    const hours = Array.isArray(payload.hourly?.time)
+      ? payload.hourly.time.slice(0, 24).map((time, index) => ({
+          time,
+          temperature: numberOr(payload.hourly?.temperature_2m?.[index], current.temperature_2m!),
+          code: numberOr(payload.hourly?.weather_code?.[index], numberOr(current.weather_code, 0)),
+          precipitationProbability: numberOr(
+            payload.hourly?.precipitation_probability?.[index],
+            0,
+          ),
+        }))
+      : undefined;
     return {
       temperature: current.temperature_2m,
       apparentTemperature: numberOr(current.apparent_temperature, current.temperature_2m),
@@ -153,6 +286,7 @@ export async function loadWeatherForecast(
           0,
         ),
       })),
+      ...(hours && hours.length > 0 ? { hours } : {}),
       temperatureUnit: units === "imperial" ? "°F" : "°C",
       windSpeedUnit: units === "imperial" ? "mph" : "km/h",
     };
@@ -261,10 +395,12 @@ export async function loadHotSearchFeed(
   platform: HotSearchPlatform,
   force = false,
   itemLimit: WidgetHotSearchLimit = 10,
+  options: HotSearchRequestOptions = {},
 ): Promise<HotSearchFeed> {
   const limit = itemLimit === "all" ? 50 : itemLimit;
-  return cachedRequest(`hot:${platform}:${limit}`, HOT_SEARCH_TTL, force, async () => {
-    const items = await hotSearchLoaders[platform](limit);
+  const variant = platform === "google-trends" ? options.googleTrendsGeo ?? "US" : "default";
+  return cachedRequest(`hot:${platform}:${variant}:${limit}`, HOT_SEARCH_TTL, force, async () => {
+    const items = await hotSearchLoaders[platform](limit, options);
     if (items.length === 0) throw new Error("该平台当前没有返回榜单");
     return { platform, updatedAt: Date.now(), items: items.slice(0, limit) };
   });
@@ -272,7 +408,7 @@ export async function loadHotSearchFeed(
 
 const hotSearchLoaders: Record<
   HotSearchPlatform,
-  (limit: number) => Promise<HotSearchItem[]>
+  (limit: number, options: HotSearchRequestOptions) => Promise<HotSearchItem[]>
 > = {
   baidu: async () => {
     const payload = await requestJson<{
@@ -312,6 +448,34 @@ const hotSearchLoaders: Record<
           title,
           url: `https://search.bilibili.com/all?keyword=${encodeURIComponent(title)}`,
           metric: compactNumber(row.heat_score),
+        };
+      });
+  },
+  weibo: async (limit) => {
+    const xml = await requestText("https://rsshub.yfi.moe/weibo/search/hot", {
+      Accept: "application/rss+xml, application/xml;q=0.9",
+    });
+    return parseRssFeed(xml, "weibo").slice(0, limit);
+  },
+  zhihu: async () => {
+    const payload = await requestJson<{
+      hot_search_queries?: Array<{
+        query_id?: string;
+        query?: string;
+        real_query?: string;
+        hot?: number;
+        hot_show?: string;
+      }>;
+    }>("https://www.zhihu.com/api/v4/search/hot_search");
+    return (payload.hot_search_queries ?? [])
+      .filter((row): row is typeof row & { query: string } => Boolean(row.query || row.real_query))
+      .map((row, index) => {
+        const title = row.real_query || row.query;
+        return {
+          id: row.query_id || `zhihu-${index}-${title}`,
+          title,
+          url: `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(title)}`,
+          metric: row.hot_show || compactNumber(row.hot),
         };
       });
   },
@@ -369,7 +533,176 @@ const hotSearchLoaders: Record<
         metric: row.score ? `${row.score} points` : undefined,
       }));
   },
+  "product-hunt": async (limit) => {
+    const xml = await requestText("https://www.producthunt.com/feed", {
+      Accept: "application/atom+xml, application/xml;q=0.9",
+    });
+    return parseProductHuntFeed(xml).slice(0, limit);
+  },
+  "stack-overflow": async (limit) => {
+    const params = new URLSearchParams({
+      site: "stackoverflow",
+      sort: "hot",
+      order: "desc",
+      pagesize: String(Math.min(50, limit)),
+    });
+    const payload = await requestJson<{
+      items?: Array<{
+        question_id?: number;
+        title?: string;
+        link?: string;
+        score?: number;
+        answer_count?: number;
+      }>;
+    }>(`https://api.stackexchange.com/2.3/questions?${params}`);
+    return (payload.items ?? [])
+      .filter((row): row is typeof row & { question_id: number; title: string; link: string } =>
+        Boolean(row.question_id && row.title && row.link),
+      )
+      .map((row) => ({
+        id: String(row.question_id),
+        title: decodeHtmlText(row.title),
+        url: row.link,
+        metric: typeof row.score === "number"
+          ? `${row.score} votes`
+          : typeof row.answer_count === "number"
+            ? `${row.answer_count} answers`
+            : undefined,
+      }));
+  },
+  "dev-community": async (limit) => {
+    const params = new URLSearchParams({
+      top: "7",
+      per_page: String(Math.min(50, limit)),
+    });
+    const payload = await requestJson<Array<{
+      id?: number;
+      title?: string;
+      url?: string;
+      public_reactions_count?: number;
+      comments_count?: number;
+    }>>(`https://dev.to/api/articles?${params}`, {
+      Accept: "application/vnd.forem.api-v1+json",
+    });
+    return payload
+      .filter((row): row is typeof row & { id: number; title: string; url: string } =>
+        Boolean(row.id && row.title && row.url),
+      )
+      .map((row) => ({
+        id: String(row.id),
+        title: row.title,
+        url: row.url,
+        metric: row.public_reactions_count
+          ? `♥ ${compactNumber(row.public_reactions_count)}`
+          : row.comments_count
+            ? `${compactNumber(row.comments_count)} comments`
+            : undefined,
+      }));
+  },
+  lobsters: async () => {
+    const payload = await requestJson<Array<{
+      short_id?: string;
+      title?: string;
+      url?: string;
+      short_id_url?: string;
+      score?: number;
+      comment_count?: number;
+    }>>("https://lobste.rs/hottest.json");
+    return payload
+      .filter((row): row is typeof row & { short_id: string; title: string; short_id_url: string } =>
+        Boolean(row.short_id && row.title && row.short_id_url),
+      )
+      .map((row) => ({
+        id: row.short_id,
+        title: row.title,
+        url: row.url || row.short_id_url,
+        metric: typeof row.score === "number"
+          ? `${row.score} pts`
+          : typeof row.comment_count === "number"
+            ? `${row.comment_count} comments`
+            : undefined,
+      }));
+  },
+  "google-trends": async (limit, options) => {
+    const geo = options.googleTrendsGeo ?? "US";
+    const xml = await requestText(`https://trends.google.com/trending/rss?geo=${geo}`, {
+      Accept: "application/rss+xml, application/xml;q=0.9",
+    });
+    return parseRssFeed(xml, `google-trends-${geo}`, "approx_traffic").slice(0, limit);
+  },
+  "search-engine-land": async (limit) => {
+    const xml = await requestText("https://searchengineland.com/feed", {
+      Accept: "application/rss+xml, application/xml;q=0.9",
+    });
+    return parseRssFeed(xml, "search-engine-land", "pubDate").slice(0, limit);
+  },
+  "search-engine-journal": async (limit) => {
+    const xml = await requestText("https://www.searchenginejournal.com/feed/", {
+      Accept: "application/rss+xml, application/xml;q=0.9",
+    });
+    return parseRssFeed(xml, "search-engine-journal", "pubDate").slice(0, limit);
+  },
+  moz: async (limit) => {
+    const xml = await requestText("https://moz.com/blog/feed", {
+      Accept: "application/rss+xml, application/xml;q=0.9",
+    });
+    return parseRssFeed(xml, "moz", "pubDate").slice(0, limit);
+  },
 };
+
+function parseRssFeed(xml: string, source: string, metricLocalName?: string): HotSearchItem[] {
+  const document = new DOMParser().parseFromString(xml, "application/xml");
+  if (document.querySelector("parsererror")) {
+    throw new Error("榜单订阅源返回了无法识别的内容");
+  }
+  return Array.from(document.getElementsByTagName("item"))
+    .map((item, index): HotSearchItem | undefined => {
+      const children = Array.from(item.children);
+      const text = (localName: string) =>
+        children.find((child) => child.localName === localName)?.textContent?.trim() ?? "";
+      const title = decodeHtmlText(text("title"));
+      const url = text("link");
+      if (!title || !url) return undefined;
+      const rawMetric = metricLocalName ? text(metricLocalName) : "";
+      const metric = metricLocalName === "pubDate" ? shortFeedDate(rawMetric) : rawMetric || undefined;
+      return {
+        id: text("guid") || `${source}-${index}-${title}`,
+        title,
+        url,
+        ...(metric ? { metric } : {}),
+      };
+    })
+    .filter((item): item is HotSearchItem => Boolean(item));
+}
+
+function shortFeedDate(value: string): string | undefined {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString().slice(5, 10);
+}
+
+function parseProductHuntFeed(xml: string): HotSearchItem[] {
+  const document = new DOMParser().parseFromString(xml, "application/xml");
+  if (document.querySelector("parsererror")) {
+    throw new Error("Product Hunt 榜单返回了无法识别的内容");
+  }
+  return Array.from(document.getElementsByTagNameNS("*", "entry"))
+    .map((entry, index) => {
+      const children = Array.from(entry.children);
+      const text = (localName: string) =>
+        children.find((child) => child.localName === localName)?.textContent?.trim() ?? "";
+      const link = children.find((child) =>
+        child.localName === "link" && child.getAttribute("rel") === "alternate",
+      )?.getAttribute("href") ?? "";
+      const title = text("title");
+      if (!title || !link) return undefined;
+      return {
+        id: text("id") || `product-hunt-${index}-${title}`,
+        title,
+        url: link,
+      };
+    })
+    .filter((item): item is HotSearchItem => Boolean(item));
+}
 
 function normalizeCustomWeather(
   payload: {
@@ -417,6 +750,28 @@ async function requestJson<T>(url: string, headers?: Record<string, string>): Pr
     });
     if (!response.ok) throw new Error(`远程服务请求失败（${response.status}）`);
     return (await response.json()) as T;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("远程服务响应超时");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function requestText(url: string, headers?: Record<string, string>): Promise<string> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      credentials: "omit",
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`远程服务请求失败（${response.status}）`);
+    return await response.text();
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new Error("远程服务响应超时");
@@ -481,4 +836,9 @@ function compactNumber(value?: number) {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(value);
+}
+
+function decodeHtmlText(value: string): string {
+  const document = new DOMParser().parseFromString(value, "text/html");
+  return document.documentElement.textContent?.trim() || value;
 }

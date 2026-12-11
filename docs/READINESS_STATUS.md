@@ -9,7 +9,7 @@
 - 官网 lint 无错误；首页与 `/privacy`、`/terms`、`/support`、
   `/account-deletion` 构建和服务端渲染通过。
 - 扩展、Worker、官网生产依赖 `npm audit --omit=dev` 均为 0 个已知漏洞。
-- 权限已收敛为 5 个功能权限和运行时可选 HTTP(S) host 权限；无 `webRequest`、
+- 权限已收敛为 6 个功能权限和运行时可选 HTTP(S) host 权限；无 `webRequest`、
   `cookies`、`history`、`tabs`、`scripting` 或 content script。
 - 商店图标、5 张 1280×800 真实产品截图和 440×280 宣传图已经生成并目检。
 

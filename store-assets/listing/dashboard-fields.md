@@ -64,6 +64,13 @@ English copy for reviewer-facing fields:
 > Starts Google OAuth only after the user chooses Sign in for optional encrypted cloud backup. It
 > requests basic identity only and does not request Gmail, Drive, Contacts, or Calendar access.
 
+### `declarativeNetRequestWithHostAccess`
+
+> Removes only the `Link` preload response header from extension-initiated GET requests to websites
+> the user has already authorized. This prevents remote script, style, and font preload hints from
+> being attached to the extension page. It does not block, redirect, inspect, or alter page content
+> or requests initiated by normal browsing.
+
 ### Optional host permissions: `https://*/*`, `http://*/*`
 
 > Requested at runtime only for a user-started feature that needs network access: a chosen AI

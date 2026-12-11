@@ -211,8 +211,18 @@ export type WidgetWeatherLocationId =
   | "beijing"
   | "shanghai"
   | "shenzhen"
+  | "hangzhou"
+  | "guangzhou"
+  | "chengdu"
+  | "nanjing"
+  | "wuhan"
+  | "suzhou"
+  | "chongqing"
+  | "xian"
   | "hong-kong"
+  | "taipei"
   | "singapore"
+  | "bangkok"
   | "tokyo"
   | "seoul"
   | "delhi"
@@ -220,10 +230,12 @@ export type WidgetWeatherLocationId =
   | "london"
   | "paris"
   | "berlin"
+  | "frankfurt"
   | "moscow"
   | "cairo"
   | "johannesburg"
   | "new-york"
+  | "san-francisco"
   | "los-angeles"
   | "toronto"
   | "mexico-city"
@@ -253,11 +265,54 @@ export type WidgetCurrencyCode =
   | "MXN"
   | "ZAR";
 
-export type WidgetWorldClockId = Exclude<WidgetWeatherLocationId, "custom">;
+export type WidgetWorldClockId =
+  | "utc"
+  | "beijing"
+  | "shanghai"
+  | "hong-kong"
+  | "taipei"
+  | "tokyo"
+  | "seoul"
+  | "singapore"
+  | "bangkok"
+  | "jakarta"
+  | "delhi"
+  | "dubai"
+  | "london"
+  | "paris"
+  | "berlin"
+  | "frankfurt"
+  | "amsterdam"
+  | "moscow"
+  | "cairo"
+  | "johannesburg"
+  | "new-york"
+  | "san-francisco"
+  | "los-angeles"
+  | "toronto"
+  | "vancouver"
+  | "mexico-city"
+  | "sao-paulo"
+  | "sydney";
 export type WidgetCalendarView = "today" | "month" | "week" | "agenda";
 export type WidgetWeekStart = "locale" | "monday" | "sunday";
 export type WidgetHolidayRegion = "auto" | "CN" | "US" | "JP" | "KR" | "GB" | "none";
-export type WidgetHotSearchPlatform = "baidu" | "bilibili" | "github" | "hacker-news";
+export type WidgetHotSearchPlatform =
+  | "baidu"
+  | "bilibili"
+  | "weibo"
+  | "zhihu"
+  | "github"
+  | "hacker-news"
+  | "product-hunt"
+  | "stack-overflow"
+  | "dev-community"
+  | "lobsters"
+  | "google-trends"
+  | "search-engine-land"
+  | "search-engine-journal"
+  | "moz";
+export type WidgetGoogleTrendsGeo = "US" | "GB" | "CA" | "AU" | "IN" | "SG" | "JP" | "DE" | "FR" | "BR" | "MX";
 export type WidgetHotSearchLimit = 10 | 20 | 50 | "all";
 export type WidgetTodoPriority = "low" | "medium" | "high";
 export type WidgetTodoSort = "priority-time" | "time" | "created";
@@ -273,6 +328,16 @@ export interface WidgetTodo {
   completed: boolean;
 }
 
+export interface WidgetWeatherSavedCity {
+  id: string;
+  label: string;
+  labelEn: string;
+  country: string;
+  countryEn: string;
+  latitude: number;
+  longitude: number;
+}
+
 export interface WidgetWeatherPreferences {
   locationId: WidgetWeatherLocationId;
   customLocation: {
@@ -281,6 +346,7 @@ export interface WidgetWeatherPreferences {
     latitude: number;
     longitude: number;
   };
+  pinnedCities?: WidgetWeatherSavedCity[];
   provider: "open-meteo" | "custom";
   customEndpoint: string;
   units: "metric" | "imperial";
@@ -305,6 +371,7 @@ export interface WidgetWorldClockPreferences {
   style: "digital" | "analog";
   hourCycle: "auto" | "12" | "24";
   showDate: boolean;
+  showRelativeOffset?: boolean;
 }
 
 export interface WidgetCurrencyPreferences {
@@ -312,12 +379,14 @@ export interface WidgetCurrencyPreferences {
   quotes: WidgetCurrencyCode[];
   provider: "frankfurter" | "custom";
   customEndpoint: string;
+  defaultAmount?: number;
 }
 
 export interface WidgetHotSearchPreferences {
   platforms: WidgetHotSearchPlatform[];
   defaultPlatform: WidgetHotSearchPlatform;
   itemLimit: WidgetHotSearchLimit;
+  googleTrendsGeo: WidgetGoogleTrendsGeo;
 }
 
 export interface WidgetDisplayOptions {

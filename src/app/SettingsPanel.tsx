@@ -76,6 +76,16 @@ import { BookmarkHealthSettings } from "./BookmarkHealthSettings";
 
 const CLOCK_STYLE_PREVIEW_DATE = new Date(2026, 7, 3, 16, 28, 9);
 
+type CloudOperationKind = "upload" | "overwrite" | "restore" | "merge";
+type CloudOperationPhase = "running" | "success" | "error";
+
+interface CloudOperationState {
+  kind: CloudOperationKind;
+  phase: CloudOperationPhase;
+  title: string;
+  detail: string;
+}
+
 interface SettingsPanelProps {
   settings: AppSettings;
   bookmarks: BookmarkRecord[];
@@ -315,6 +325,8 @@ export function SettingsPanel({
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [cloudOperation, setCloudOperation] =
+    useState<CloudOperationState>();
   const [cloudConflict, setCloudConflict] =
     useState<CloudBackupConflict>();
   const [cloudConflictError, setCloudConflictError] = useState("");
@@ -471,8 +483,21 @@ export function SettingsPanel({
   }
 
   async function handleCloudUpload(options?: CloudUploadOptions) {
+    const operationKind: CloudOperationKind = options
+      ? "overwrite"
+      : "upload";
     setBusy(true);
-    setMessage("正在检查云端版本…");
+    setMessage(
+      options ? "正在用当前数据覆盖云端…" : "正在检查并上传云端备份…",
+    );
+    setCloudOperation({
+      kind: operationKind,
+      phase: "running",
+      title: options ? "正在覆盖云端备份" : "正在上传云端备份",
+      detail: options
+        ? "正在加密当前数据并等待云端确认，请勿关闭设置窗口。"
+        : "正在检查云端版本、加密当前数据并上传，请勿关闭设置窗口。",
+    });
     setCloudConflictError("");
     try {
       await onCloudUpload(
@@ -481,17 +506,72 @@ export function SettingsPanel({
         options,
       );
       setCloudConflict(undefined);
-      setMessage("加密备份已上传");
+      const successMessage = options
+        ? "覆盖完成：当前数据已替换云端备份"
+        : "上传完成：加密备份已保存到云端";
+      setMessage(successMessage);
+      setCloudOperation({
+        kind: operationKind,
+        phase: "success",
+        title: options ? "云端覆盖完成" : "云端备份上传完成",
+        detail: options
+          ? "当前书签数据、标签、分类、分组与布局已加密上传，并替换了你确认的云端版本。"
+          : "当前书签数据、标签、分类、分组与布局已加密保存到云端。",
+      });
     } catch (error) {
       if (error instanceof CloudBackupConflictError) {
         setCloudConflict(error.conflict);
+        setCloudOperation(undefined);
         setMessage("上传已暂停：请先选择如何处理云端版本");
       } else {
         const errorMessage =
           error instanceof Error ? error.message : "未知错误";
         if (options) setCloudConflictError(errorMessage);
         setMessage(`失败：${errorMessage}`);
+        setCloudOperation({
+          kind: operationKind,
+          phase: "error",
+          title: options ? "覆盖云端失败" : "上传云端失败",
+          detail: `${errorMessage}。云端备份未确认更新，请检查网络或登录状态后重试。`,
+        });
       }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCloudRestore() {
+    setBusy(true);
+    setMessage("正在从云端恢复…");
+    setCloudOperation({
+      kind: "restore",
+      phase: "running",
+      title: "正在恢复云端备份",
+      detail: "正在下载、校验并解密云端备份，随后会与当前 Chrome 书签匹配。",
+    });
+    try {
+      const result = await onCloudRestore(
+        settings.cloudApiBaseUrl,
+        recoveryPassword,
+      );
+      const resultMessage = `恢复完成：匹配 ${result.matched}，未匹配 ${result.unmatched}，重复候选 ${result.ambiguous}`;
+      setMessage(resultMessage);
+      setCloudOperation({
+        kind: "restore",
+        phase: "success",
+        title: "云端备份恢复完成",
+        detail: `已匹配 ${result.matched} 个书签，未匹配 ${result.unmatched} 个，重复候选 ${result.ambiguous} 个。`,
+      });
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : "未知错误";
+      setMessage(`失败：${errorMessage}`);
+      setCloudOperation({
+        kind: "restore",
+        phase: "error",
+        title: "云端备份恢复失败",
+        detail: `${errorMessage}。当前 Chrome 书签不会被自动删除或重排，请修正后重试。`,
+      });
     } finally {
       setBusy(false);
     }
@@ -501,6 +581,12 @@ export function SettingsPanel({
     setBusy(true);
     setCloudConflictError("");
     setMessage("正在解密并合并云端备份…");
+    setCloudOperation({
+      kind: "merge",
+      phase: "running",
+      title: "正在恢复并合并",
+      detail: "正在下载、校验并解密云端备份，然后合并标签、分类、分组和布局。",
+    });
     try {
       const result = await onCloudRestore(
         settings.cloudApiBaseUrl,
@@ -510,11 +596,23 @@ export function SettingsPanel({
       setMessage(
         `云端备份已合并：匹配 ${result.matched}，未匹配 ${result.unmatched}，重复候选 ${result.ambiguous}；确认后可重新上传`,
       );
+      setCloudOperation({
+        kind: "merge",
+        phase: "success",
+        title: "恢复并合并完成",
+        detail: `已匹配 ${result.matched} 个书签，未匹配 ${result.unmatched} 个，重复候选 ${result.ambiguous} 个；云端数据已合并到当前布局，但不会自动再次上传。`,
+      });
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : "未知错误";
       setCloudConflictError(errorMessage);
       setMessage(`失败：${errorMessage}`);
+      setCloudOperation({
+        kind: "merge",
+        phase: "error",
+        title: "恢复并合并失败",
+        detail: `${errorMessage}。当前云端备份未被覆盖，请修正后重试。`,
+      });
     } finally {
       setBusy(false);
     }
@@ -911,27 +1009,43 @@ export function SettingsPanel({
               disabled={busy}
               onClick={() => void handleCloudUpload()}
             >
-              <CloudArrowUp size={17} /> {t("上传当前备份")}
+              {cloudOperation?.kind === "upload" &&
+              cloudOperation.phase === "running" ? (
+                <ArrowClockwise
+                  className="cloud-operation-spinner"
+                  size={17}
+                />
+              ) : (
+                <CloudArrowUp size={17} />
+              )}
+              {cloudOperation?.kind === "upload" &&
+              cloudOperation.phase === "running"
+                ? "正在上传…"
+                : t("上传当前备份")}
             </button>
             <button
               className="secondary-button"
               disabled={busy}
-              onClick={() =>
-                void runAction(
-                  async () => {
-                    const result = await onCloudRestore(
-                      settings.cloudApiBaseUrl,
-                      recoveryPassword,
-                    );
-                    return `云端备份已恢复：匹配 ${result.matched}，未匹配 ${result.unmatched}，重复候选 ${result.ambiguous}`;
-                  },
-                  "云端备份已恢复",
-                )
-              }
+              onClick={() => void handleCloudRestore()}
             >
-              <CloudArrowDown size={17} /> {t("从云端恢复")}
+              {cloudOperation?.kind === "restore" &&
+              cloudOperation.phase === "running" ? (
+                <ArrowClockwise
+                  className="cloud-operation-spinner"
+                  size={17}
+                />
+              ) : (
+                <CloudArrowDown size={17} />
+              )}
+              {cloudOperation?.kind === "restore" &&
+              cloudOperation.phase === "running"
+                ? "正在恢复…"
+                : t("从云端恢复")}
             </button>
           </div>
+        )}
+        {cloudOperation && !cloudConflict && (
+          <CloudOperationFeedback operation={cloudOperation} />
         )}
         <div className="privacy-note">
           <Info size={17} />
@@ -1706,6 +1820,13 @@ export function SettingsPanel({
               </p>
             )}
 
+            {cloudOperation && (
+              <CloudOperationFeedback
+                operation={cloudOperation}
+                compact
+              />
+            )}
+
             <div className="cloud-conflict-actions">
               <button
                 className="secondary-button"
@@ -1723,7 +1844,19 @@ export function SettingsPanel({
                   })
                 }
               >
-                <CloudArrowUp size={17} /> 用当前数据覆盖云端
+                {cloudOperation?.kind === "overwrite" &&
+                cloudOperation.phase === "running" ? (
+                  <ArrowClockwise
+                    className="cloud-operation-spinner"
+                    size={17}
+                  />
+                ) : (
+                  <CloudArrowUp size={17} />
+                )}
+                {cloudOperation?.kind === "overwrite" &&
+                cloudOperation.phase === "running"
+                  ? "正在覆盖云端…"
+                  : "用当前数据覆盖云端"}
               </button>
               {cloudConflict.remoteRevision > 0 && (
                 <button
@@ -1732,12 +1865,68 @@ export function SettingsPanel({
                   disabled={busy}
                   onClick={() => void handleCloudMerge()}
                 >
-                  <CloudArrowDown size={17} /> 恢复并合并
-                  <small>推荐</small>
+                  {cloudOperation?.kind === "merge" &&
+                  cloudOperation.phase === "running" ? (
+                    <ArrowClockwise
+                      className="cloud-operation-spinner"
+                      size={17}
+                    />
+                  ) : (
+                    <CloudArrowDown size={17} />
+                  )}
+                  {cloudOperation?.kind === "merge" &&
+                  cloudOperation.phase === "running"
+                    ? "正在恢复并合并…"
+                    : "恢复并合并"}
+                  {cloudOperation?.phase !== "running" && <small>推荐</small>}
                 </button>
               )}
             </div>
           </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CloudOperationFeedback({
+  operation,
+  compact = false,
+}: {
+  operation: CloudOperationState;
+  compact?: boolean;
+}) {
+  const isRunning = operation.phase === "running";
+  return (
+    <div
+      className={`cloud-operation-feedback is-${operation.phase}${
+        compact ? " is-compact" : ""
+      }`}
+      role={operation.phase === "error" ? "alert" : "status"}
+      aria-live={operation.phase === "error" ? "assertive" : "polite"}
+      aria-atomic="true"
+    >
+      <div className="cloud-operation-feedback-icon" aria-hidden="true">
+        {isRunning ? (
+          <ArrowClockwise className="cloud-operation-spinner" size={20} />
+        ) : operation.phase === "success" ? (
+          <CheckCircle size={20} weight="fill" />
+        ) : (
+          <WarningCircle size={20} weight="fill" />
+        )}
+      </div>
+      <div className="cloud-operation-feedback-copy">
+        <strong>{operation.title}</strong>
+        <span>{operation.detail}</span>
+      </div>
+      {isRunning && (
+        <div
+          className="cloud-operation-progress"
+          role="progressbar"
+          aria-label="云端备份操作进度"
+          aria-valuetext={operation.title}
+        >
+          <span />
         </div>
       )}
     </div>

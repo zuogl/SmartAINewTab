@@ -38,8 +38,8 @@ const EN_MESSAGES = {
     "Connect a Google account and store end-to-end encrypted backups in SmartAINewTab Cloud.",
   "选择、上传并轮播新标签页背景，实时预览最终效果。":
     "Choose, upload, and rotate new-tab backgrounds with a live preview.",
-  "从 13 种预设中选择 2–8 个，并配置首屏顺序与数据偏好。":
-    "Choose 2–8 of 13 widgets and configure their order and data preferences.",
+  "从 13 种预设中选择 2–6 个，并配置首屏顺序与数据偏好。":
+    "Choose 2–6 of 13 widgets and configure their order and data preferences.",
   "统一中心只管理启用、顺序与尺寸；每个齿轮会打开对应小部件的独立设置。":
     "The widget center only manages visibility, order, and size. Each gear opens that widget's own settings.",
   "控制首页时间与每日古籍警句，并选择时间的排版样式。":
@@ -206,8 +206,8 @@ const EN_MESSAGES = {
   "已显示": "Visible",
   "已隐藏": "Hidden",
   "首屏小部件": "Active widgets",
-  "允许 2–8 个。2–5 个会突出核心组件，6–8 个使用高密度双排布局。":
-    "Choose 2–8. Two to five emphasize key widgets; six to eight use a dense two-row layout.",
+  "允许 2–6 个。2–5 个会突出核心组件，6 个使用均衡双排布局。":
+    "Choose 2–6. Two to five emphasize key widgets; six use a balanced two-row layout.",
   "恢复默认": "Restore defaults",
   "天气城市": "Weather city",
   "默认换算": "Default conversion",
@@ -455,6 +455,7 @@ const EN_MESSAGES = {
   "移动书签到": "Move bookmark to",
   "移动到": "Move to",
   "松开创建分组": "Drop to create a group",
+  "松开放入分组": "Drop into group",
 } as const;
 
 export type TranslationKey = keyof typeof EN_MESSAGES;

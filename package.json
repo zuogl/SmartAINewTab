@@ -1,6 +1,6 @@
 {
   "name": "smart-ai-new-tab",
-  "version": "0.1.56",
+  "version": "0.1.2",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -16,7 +16,7 @@
     "versioning:check": "node scripts/check-versioning.mjs",
     "screenshots:capture": "node scripts/capture-product-shots.mjs",
     "store-assets:generate": "node scripts/generate-store-assets.mjs",
-    "cws:package": "node scripts/build-cws-submission.mjs",
+    "cws:package": "node scripts/build-cws-release.mjs",
     "notices:generate": "node scripts/generate-third-party-notices.mjs",
     "notices:check": "node scripts/generate-third-party-notices.mjs --check",
     "public:check": "node scripts/check-public-repo.mjs",

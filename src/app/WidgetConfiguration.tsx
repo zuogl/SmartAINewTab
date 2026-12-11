@@ -1,19 +1,38 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  MagnifyingGlass,
+  PushPin,
+  ShieldCheck,
+  X,
+} from "@phosphor-icons/react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import type {
   WidgetCurrencyCode,
+  WidgetGoogleTrendsGeo,
   WidgetHolidayRegion,
   WidgetHotSearchPlatform,
   WidgetId,
   WidgetPreferences,
   WidgetWeatherLocationId,
+  WidgetWeatherSavedCity,
   WidgetWorldClockId,
 } from "@/domain/types";
 import {
+  GOOGLE_TRENDS_REGIONS,
+  HOT_SEARCH_PLATFORMS,
   WEATHER_LOCATIONS,
   WIDGET_CURRENCIES,
   WORLD_CLOCKS,
 } from "@/domain/widgets";
+import {
+  allHotSearchServiceUrls,
+  searchWeatherLocations,
+  WEATHER_GEOCODING_URL,
+  type GeocodedWeatherLocation,
+} from "@/services/widgetData";
+import { requestHostPermissions } from "@/services/hostPermissions";
 import { useI18n } from "@/i18n";
-import type { ReactNode } from "react";
 
 export function WidgetConfiguration({
   id,
@@ -24,17 +43,138 @@ export function WidgetConfiguration({
   value: WidgetPreferences;
   onChange(next: WidgetPreferences): void;
 }) {
-  const { localize } = useI18n();
+  const { locale, localize } = useI18n();
   const selectLabel = (source: string, english: string) => localize(source, english);
+  const [weatherQuery, setWeatherQuery] = useState("");
+  const [weatherResults, setWeatherResults] = useState<GeocodedWeatherLocation[]>([]);
+  const [weatherSearching, setWeatherSearching] = useState(false);
+  const [weatherSearchStatus, setWeatherSearchStatus] = useState("");
+  const [clockFilter, setClockFilter] = useState("");
+  const [currencyFilter, setCurrencyFilter] = useState("");
+  const [hotAuthStatus, setHotAuthStatus] = useState("");
 
   if (id === "weather") {
     const updateWeather = (weather: WidgetPreferences["weather"]) =>
       onChange({ ...value, weather, weatherLocationId: weather.locationId });
+    const pinnedCities = value.weather.pinnedCities ?? [];
+
+    async function handleWeatherCitySearch(event: FormEvent) {
+      event.preventDefault();
+      const trimmed = weatherQuery.trim();
+      if (!trimmed) return;
+      setWeatherSearching(true);
+      setWeatherSearchStatus("");
+      try {
+        const granted = await requestHostPermissions([WEATHER_GEOCODING_URL]);
+        if (!granted) {
+          setWeatherSearchStatus(selectLabel("未获得城市搜索域名授权", "City search permission was not granted"));
+          return;
+        }
+        const results = await searchWeatherLocations(trimmed, locale);
+        setWeatherResults(results);
+        if (results.length === 0) {
+          setWeatherSearchStatus(selectLabel("未找到匹配城市，可尝试英文名或手动填经纬度", "No matching cities found"));
+        }
+      } catch (reason) {
+        setWeatherSearchStatus(reason instanceof Error ? reason.message : selectLabel("城市搜索失败", "City search failed"));
+      } finally {
+        setWeatherSearching(false);
+      }
+    }
+
+    function selectGeocodedCity(item: GeocodedWeatherLocation, pinCity: boolean) {
+      const countryText = [item.admin1, item.country].filter(Boolean).join(" · ");
+      const saved: WidgetWeatherSavedCity = {
+        id: item.id,
+        label: item.name,
+        labelEn: item.name,
+        country: countryText,
+        countryEn: countryText,
+        latitude: item.latitude,
+        longitude: item.longitude,
+      };
+      const nextPinned = pinCity
+        ? [saved, ...pinnedCities.filter((city) => city.id !== saved.id)].slice(0, 5)
+        : pinnedCities;
+      updateWeather({
+        ...value.weather,
+        locationId: "custom",
+        customLocation: {
+          name: item.name,
+          country: countryText,
+          latitude: item.latitude,
+          longitude: item.longitude,
+        },
+        pinnedCities: nextPinned,
+      });
+      setWeatherResults([]);
+      setWeatherQuery("");
+      setWeatherSearchStatus(selectLabel(`已切换到 ${item.name}`, `Switched to ${item.name}`));
+    }
+
     return (
       <ConfigurationShell
         title={selectLabel("天气设置", "Weather settings")}
-        description={selectLabel("选择全球城市、展示内容、计量单位和数据接口。", "Choose a global city, visible details, units, and data source.")}
+        description={selectLabel("支持按城市名直接搜索并收藏常用城市，首页卡片支持一键切换与 °C/°F 快切。", "Search any city by name, pin favorites for one-click switching, and configure units and forecast length.")}
       >
+        <div className="widget-config-wide widget-config-search-block">
+          <span>{selectLabel("搜索全球任意城市", "Search any city")}</span>
+          <form className="widget-config-search-row" onSubmit={(event) => void handleWeatherCitySearch(event)}>
+            <MagnifyingGlass size={14} />
+            <input
+              type="text"
+              aria-label={selectLabel("搜索天气城市", "Search weather city")}
+              value={weatherQuery}
+              placeholder={selectLabel("输入城市名（如 杭州、成都、Tokyo、Austin）", "Enter a city name (e.g. Hangzhou, Tokyo, Austin)")}
+              onChange={(event) => setWeatherQuery(event.target.value)}
+            />
+            <button type="submit" disabled={weatherSearching || !weatherQuery.trim()}>
+              {weatherSearching ? "…" : selectLabel("搜索", "Search")}
+            </button>
+          </form>
+          {weatherSearchStatus && <small>{weatherSearchStatus}</small>}
+          {weatherResults.length > 0 && (
+            <div className="widget-config-search-results">
+              {weatherResults.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectGeocodedCity(item, true)}
+                >
+                  <strong>{item.name}</strong>
+                  <span>{[item.admin1, item.country].filter(Boolean).join(" · ")}</span>
+                  <PushPin size={13} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {pinnedCities.length > 0 && (
+          <div className="widget-config-wide widget-config-pinned-list">
+            <span>{selectLabel("首页快捷切换城市（最多 5 个）", "Pinned quick-switch cities (up to 5)")}</span>
+            <div className="widget-config-chip-row">
+              {pinnedCities.map((city) => (
+                <span key={city.id} className="widget-config-chip">
+                  <span>{localize(city.label, city.labelEn)}</span>
+                  <button
+                    type="button"
+                    aria-label={`${selectLabel("移除", "Remove")} ${city.label}`}
+                    onClick={() =>
+                      updateWeather({
+                        ...value.weather,
+                        pinnedCities: pinnedCities.filter((item) => item.id !== city.id),
+                      })
+                    }
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         <label>
           <span>{selectLabel("城市或坐标", "City or coordinates")}</span>
           <select
@@ -269,16 +409,36 @@ export function WidgetConfiguration({
         : [...value.worldClock.clockIds, clockId].slice(0, 8);
       updateClock({ ...value.worldClock, clockIds });
     }
+    function moveClock(clockId: WidgetWorldClockId, delta: -1 | 1) {
+      const index = value.worldClock.clockIds.indexOf(clockId);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= value.worldClock.clockIds.length) return;
+      const next = [...value.worldClock.clockIds];
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      updateClock({ ...value.worldClock, clockIds: next });
+    }
+    const normalizedFilter = clockFilter.trim().toLowerCase();
+    const filteredClocks = WORLD_CLOCKS.filter((clock) =>
+      !normalizedFilter ||
+      clock.city.toLowerCase().includes(normalizedFilter) ||
+      clock.cityEn.toLowerCase().includes(normalizedFilter) ||
+      clock.flag.toLowerCase().includes(normalizedFilter),
+    );
+    const presets: Array<{ label: string; ids: WidgetWorldClockId[] }> = [
+      { label: selectLabel("出海核心", "Global Indie"), ids: ["shanghai", "san-francisco", "new-york", "london"] },
+      { label: selectLabel("亚太协作", "APAC"), ids: ["shanghai", "tokyo", "singapore", "sydney"] },
+      { label: selectLabel("欧美市场", "US & EU"), ids: ["new-york", "san-francisco", "london", "frankfurt"] },
+    ];
     return (
       <ConfigurationShell
         title={selectLabel("世界时间设置", "World clock settings")}
-        description={selectLabel("最多同时展示 8 个城市，每个城市可使用数字时间或独立模拟钟表。", "Show up to eight cities with either digital time or a separate analog clock for each city.")}
+        description={selectLabel("最多展示 8 个城市，可按展示顺序微调，并支持时差推演、昼夜状态与一键复制。", "Show up to eight cities, customize order, and inspect day/night status and relative offsets.")}
       >
         <label>
           <span>{selectLabel("时间样式", "Clock style")}</span>
           <select value={value.worldClock.style} onChange={(event) => updateClock({ ...value.worldClock, style: event.target.value as WidgetPreferences["worldClock"]["style"] })}>
             <option value="digital">{selectLabel("数字时间", "Digital")}</option>
-            <option value="analog">{selectLabel("模拟钟表", "Analog")}</option>
+            <option value="analog">{selectLabel("模拟钟表 + 数字", "Analog + digital")}</option>
           </select>
         </label>
         <label>
@@ -294,9 +454,56 @@ export function WidgetConfiguration({
           checked={value.worldClock.showDate}
           onChange={(checked) => updateClock({ ...value.worldClock, showDate: checked })}
         />
+        <Toggle
+          label={selectLabel("显示相对时差与昼夜", "Show relative offset & day/night")}
+          checked={value.worldClock.showRelativeOffset ?? true}
+          onChange={(checked) => updateClock({ ...value.worldClock, showRelativeOffset: checked })}
+        />
+        <div className="widget-config-wide widget-config-preset-bar">
+          <span>{selectLabel("快速组合", "Quick presets")}</span>
+          <div>
+            {presets.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => updateClock({ ...value.worldClock, clockIds: preset.ids })}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="widget-config-wide widget-config-ordered-list">
+          <span>{selectLabel("已选顺序", "Selected order")} ({value.worldClock.clockIds.length}/8)</span>
+          <div className="widget-config-chip-row">
+            {value.worldClock.clockIds.map((clockId, index) => {
+              const info = WORLD_CLOCKS.find((item) => item.id === clockId);
+              if (!info) return null;
+              return (
+                <span key={clockId} className="widget-config-chip">
+                  <span>{info.flag} {localize(info.city, info.cityEn)}</span>
+                  <button type="button" disabled={index === 0} aria-label={`↑ ${info.city}`} onClick={() => moveClock(clockId, -1)}><ArrowUp size={11} /></button>
+                  <button type="button" disabled={index === value.worldClock.clockIds.length - 1} aria-label={`↓ ${info.city}`} onClick={() => moveClock(clockId, 1)}><ArrowDown size={11} /></button>
+                  {value.worldClock.clockIds.length > 1 && (
+                    <button type="button" aria-label={`${selectLabel("移除", "Remove")} ${info.city}`} onClick={() => toggleClock(clockId)}><X size={11} /></button>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+        <label className="widget-config-wide">
+          <span>{selectLabel("筛选城市", "Filter cities")}</span>
+          <input
+            type="text"
+            value={clockFilter}
+            placeholder={selectLabel("搜索城市或国家代码（如 东京 / US / UTC）", "Search city or region code (e.g. Tokyo / US / UTC)")}
+            onChange={(event) => setClockFilter(event.target.value)}
+          />
+        </label>
         <fieldset className="widget-config-choices widget-config-wide">
           <legend>{selectLabel("城市（1–8 个）", "Cities (1–8)")}</legend>
-          {WORLD_CLOCKS.map((clock) => (
+          {filteredClocks.map((clock) => (
             <label key={clock.id}>
               <input type="checkbox" checked={value.worldClock.clockIds.includes(clock.id)} onChange={() => toggleClock(clock.id)} />
               <span>{clock.flag} · {localize(clock.city, clock.cityEn)}</span>
@@ -327,16 +534,48 @@ export function WidgetConfiguration({
         : [...value.currency.quotes, code].slice(0, 8);
       updateCurrency({ ...value.currency, quotes });
     }
+    function moveQuote(code: WidgetCurrencyCode, delta: -1 | 1) {
+      const index = value.currency.quotes.indexOf(code);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= value.currency.quotes.length) return;
+      const next = [...value.currency.quotes];
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      updateCurrency({ ...value.currency, quotes: next });
+    }
+    const normalizedCurrencyFilter = currencyFilter.trim().toLowerCase();
+    const filteredCurrencies = WIDGET_CURRENCIES.filter(
+      (currency) =>
+        currency.code !== value.currency.base &&
+        (!normalizedCurrencyFilter ||
+          currency.code.toLowerCase().includes(normalizedCurrencyFilter) ||
+          currency.label.toLowerCase().includes(normalizedCurrencyFilter) ||
+          currency.labelEn.toLowerCase().includes(normalizedCurrencyFilter)),
+    );
     return (
       <ConfigurationShell
         title={selectLabel("货币换算设置", "Currency settings")}
-        description={selectLabel("输入一次金额，同时换算成最多 8 种目标货币。", "Enter one amount and convert it into up to eight target currencies at once.")}
+        description={selectLabel("首页卡片支持在任意目标货币上直接输入反向换算，也可一键互换主币种并复制结果。", "Type in any currency card for instant bidirectional conversion, swap base currency, or copy results.")}
       >
         <label>
           <span>{selectLabel("源货币", "Base currency")}</span>
           <select value={value.currency.base} onChange={(event) => setBase(event.target.value as WidgetCurrencyCode)}>
             {WIDGET_CURRENCIES.map((currency) => <option key={currency.code} value={currency.code}>{currency.code} · {localize(currency.label, currency.labelEn)}</option>)}
           </select>
+        </label>
+        <label>
+          <span>{selectLabel("默认换算金额", "Default amount")}</span>
+          <input
+            type="number"
+            min={0.01}
+            step="any"
+            value={value.currency.defaultAmount ?? 100}
+            onChange={(event) => {
+              const num = Number(event.target.value);
+              if (Number.isFinite(num) && num > 0) {
+                updateCurrency({ ...value.currency, defaultAmount: num });
+              }
+            }}
+          />
         </label>
         <label>
           <span>{selectLabel("汇率接口", "Currency provider")}</span>
@@ -352,9 +591,33 @@ export function WidgetConfiguration({
             <small>{selectLabel("接口需接受 base、symbols 参数，并返回 rate 或 rates 对象。", "The endpoint must accept base and symbols and return either rate or a rates object.")}</small>
           </label>
         )}
+        <div className="widget-config-wide widget-config-ordered-list">
+          <span>{selectLabel("目标货币展示顺序", "Target currency order")} ({value.currency.quotes.length}/8)</span>
+          <div className="widget-config-chip-row">
+            {value.currency.quotes.map((code, index) => (
+              <span key={code} className="widget-config-chip">
+                <span>{code}</span>
+                <button type="button" disabled={index === 0} aria-label={`↑ ${code}`} onClick={() => moveQuote(code, -1)}><ArrowUp size={11} /></button>
+                <button type="button" disabled={index === value.currency.quotes.length - 1} aria-label={`↓ ${code}`} onClick={() => moveQuote(code, 1)}><ArrowDown size={11} /></button>
+                {value.currency.quotes.length > 1 && (
+                  <button type="button" aria-label={`${selectLabel("移除", "Remove")} ${code}`} onClick={() => toggleQuote(code)}><X size={11} /></button>
+                )}
+              </span>
+            ))}
+          </div>
+        </div>
+        <label className="widget-config-wide">
+          <span>{selectLabel("筛选目标货币", "Filter currencies")}</span>
+          <input
+            type="text"
+            value={currencyFilter}
+            placeholder={selectLabel("输入货币代码或名称（如 USD / 日元）", "Search currency code or name (e.g. USD / Yen)")}
+            onChange={(event) => setCurrencyFilter(event.target.value)}
+          />
+        </label>
         <fieldset className="widget-config-choices widget-config-wide">
           <legend>{selectLabel("目标货币（1–8 种）", "Target currencies (1–8)")}</legend>
-          {WIDGET_CURRENCIES.filter((currency) => currency.code !== value.currency.base).map((currency) => (
+          {filteredCurrencies.map((currency) => (
             <label key={currency.code}>
               <input type="checkbox" checked={value.currency.quotes.includes(currency.code)} onChange={() => toggleQuote(currency.code)} />
               <span>{currency.code} · {localize(currency.label, currency.labelEn)}</span>
@@ -367,12 +630,6 @@ export function WidgetConfiguration({
 
   if (id === "hot-search") {
     const updateHotSearch = (hotSearch: WidgetPreferences["hotSearch"]) => onChange({ ...value, hotSearch });
-    const platforms: Array<[WidgetHotSearchPlatform, string]> = [
-      ["baidu", "Baidu"],
-      ["bilibili", "Bilibili"],
-      ["github", "GitHub"],
-      ["hacker-news", "Hacker News"],
-    ];
     function togglePlatform(platform: WidgetHotSearchPlatform) {
       const selected = value.hotSearch.platforms.includes(platform);
       if (selected && value.hotSearch.platforms.length === 1) return;
@@ -387,15 +644,39 @@ export function WidgetConfiguration({
           : nextPlatforms[0]!,
       });
     }
+    function applyHotPreset(nextPlatforms: WidgetHotSearchPlatform[]) {
+      updateHotSearch({
+        ...value.hotSearch,
+        platforms: nextPlatforms,
+        defaultPlatform: nextPlatforms.includes(value.hotSearch.defaultPlatform)
+          ? value.hotSearch.defaultPlatform
+          : nextPlatforms[0]!,
+      });
+    }
+    async function authorizeSelectedPlatforms() {
+      const granted = await requestHostPermissions(allHotSearchServiceUrls(value.hotSearch.platforms));
+      setHotAuthStatus(
+        granted
+          ? selectLabel("已授权所选热搜平台域名，首页可无缝秒切。", "Access granted for all selected trending sources.")
+          : selectLabel("域名授权未通过，可在首页按需单独授权。", "Permission was not granted."),
+      );
+    }
+    const platformGroups = [
+      { id: "china", label: selectLabel("国内热点", "China trends") },
+      { id: "global", label: selectLabel("全球科技与产品", "Global tech and products") },
+      { id: "seo", label: selectLabel("SEO 出海", "Global SEO") },
+    ] as const;
     return (
       <ConfigurationShell
         title={selectLabel("多平台热搜设置", "Trending settings")}
-        description={selectLabel("每个平台默认读取前 10 条，可扩展到前 20、前 50 或接口返回的完整列表。", "Load a top 10 by default, or expand to 20, 50, or the full list returned by the provider.")}
+        description={selectLabel("覆盖国内热点、全球科技产品与 SEO 出海信号；首页支持分组快筛、滚轮横滑与一键批量授权。", "Cover China trends, global tech products, and SEO signals with category filters and batch permission grant.")}
       >
         <label>
           <span>{selectLabel("默认平台", "Default platform")}</span>
           <select value={value.hotSearch.defaultPlatform} onChange={(event) => updateHotSearch({ ...value.hotSearch, defaultPlatform: event.target.value as WidgetHotSearchPlatform })}>
-            {platforms.filter(([platform]) => value.hotSearch.platforms.includes(platform)).map(([platform, label]) => <option key={platform} value={platform}>{label}</option>)}
+            {HOT_SEARCH_PLATFORMS.filter(({ id: platform }) => value.hotSearch.platforms.includes(platform)).map((platform) => (
+              <option key={platform.id} value={platform.id}>{localize(platform.label, platform.labelEn)}</option>
+            ))}
           </select>
         </label>
         <label>
@@ -407,13 +688,52 @@ export function WidgetConfiguration({
             <option value="all">{selectLabel("完整列表（最多 50 条）", "Full list (up to 50)")}</option>
           </select>
         </label>
-        <fieldset className="widget-config-choices widget-config-wide">
+        {value.hotSearch.platforms.includes("google-trends") && (
+          <label className="widget-config-wide">
+            <span>{selectLabel("Google Trends 目标市场", "Google Trends target market")}</span>
+            <select value={value.hotSearch.googleTrendsGeo} onChange={(event) => updateHotSearch({ ...value.hotSearch, googleTrendsGeo: event.target.value as WidgetGoogleTrendsGeo })}>
+              {GOOGLE_TRENDS_REGIONS.map((region) => (
+                <option key={region.code} value={region.code}>{localize(region.label, region.labelEn)} · {region.code}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="widget-config-wide widget-config-preset-bar">
+          <span>{selectLabel("快捷组合", "Quick presets")}</span>
+          <div>
+            <button type="button" onClick={() => applyHotPreset(["google-trends", "product-hunt", "hacker-news", "github", "search-engine-land", "search-engine-journal"])}>{selectLabel("出海站长", "Global SEO")}</button>
+            <button type="button" onClick={() => applyHotPreset(["baidu", "weibo", "zhihu", "bilibili"])}>{selectLabel("国内热点", "China")}</button>
+            <button type="button" onClick={() => applyHotPreset(["github", "hacker-news", "product-hunt", "dev-community", "lobsters"])}>{selectLabel("开发者", "Developers")}</button>
+            <button type="button" onClick={() => applyHotPreset(HOT_SEARCH_PLATFORMS.map((item) => item.id))}>{selectLabel("全选", "All")}</button>
+          </div>
+        </div>
+        <div className="widget-config-wide widget-config-auth-banner">
+          <button type="button" onClick={() => void authorizeSelectedPlatforms()}>
+            <ShieldCheck size={15} weight="duotone" />
+            {selectLabel("一键授权已选平台域名", "Authorize all selected sources")}
+          </button>
+          {hotAuthStatus && <small role="status">{hotAuthStatus}</small>}
+        </div>
+        <small className="hot-search-source-note widget-config-wide">
+          {selectLabel(
+            "微博热搜经开源 RSSHub 公共节点读取，不携带微博登录 Cookie；远程源暂时不可用时继续展示最近缓存。",
+            "Weibo Trends is read through a public open-source RSSHub node without Weibo login cookies; the last cache remains available if a remote source is temporarily unavailable.",
+          )}
+        </small>
+        <fieldset className="hot-search-platform-groups widget-config-wide">
           <legend>{selectLabel("展示平台", "Visible platforms")}</legend>
-          {platforms.map(([platform, label]) => (
-            <label key={platform}>
-              <input type="checkbox" checked={value.hotSearch.platforms.includes(platform)} onChange={() => togglePlatform(platform)} />
-              <span>{label}</span>
-            </label>
+          {platformGroups.map((group) => (
+            <div className="hot-search-platform-group" key={group.id} role="group" aria-label={group.label}>
+              <strong>{group.label}</strong>
+              <div className="widget-config-choices">
+                {HOT_SEARCH_PLATFORMS.filter((platform) => platform.group === group.id).map((platform) => (
+                  <label key={platform.id}>
+                    <input type="checkbox" checked={value.hotSearch.platforms.includes(platform.id)} onChange={() => togglePlatform(platform.id)} />
+                    <span>{localize(platform.label, platform.labelEn)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
           ))}
         </fieldset>
       </ConfigurationShell>

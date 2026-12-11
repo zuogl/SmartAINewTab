@@ -1,6 +1,9 @@
 const MAX_HEAD_BYTES = 96 * 1024;
 const FETCH_TIMEOUT_MS = 6_000;
 const MAX_REDIRECTS = 3;
+const STRIP_PRELOAD_LINK_RULE_ID = 9_240_001;
+
+let preloadLinkRulePromise: Promise<boolean> | undefined;
 
 const KNOWN_SITE_NAMES: Record<string, string> = {
   "google.com": "Google",
@@ -41,6 +44,7 @@ export async function fetchPageHeadMetadata(
   if (!isChromeExtensionContext()) return undefined;
   const initial = safePublicHttpUrl(value);
   if (!initial) return undefined;
+  if (!(await ensurePreloadLinkHeaderRule())) return undefined;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -74,6 +78,49 @@ export async function fetchPageHeadMetadata(
     clearTimeout(timeout);
   }
   return undefined;
+}
+
+async function ensurePreloadLinkHeaderRule(): Promise<boolean> {
+  if (preloadLinkRulePromise) return preloadLinkRulePromise;
+  preloadLinkRulePromise = installPreloadLinkHeaderRule().catch(() => {
+    preloadLinkRulePromise = undefined;
+    return false;
+  });
+  return preloadLinkRulePromise;
+}
+
+async function installPreloadLinkHeaderRule(): Promise<boolean> {
+  if (
+    !chrome.declarativeNetRequest?.updateSessionRules ||
+    !chrome.runtime?.id
+  ) {
+    return false;
+  }
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [STRIP_PRELOAD_LINK_RULE_ID],
+    addRules: [
+      {
+        id: STRIP_PRELOAD_LINK_RULE_ID,
+        priority: 1,
+        action: {
+          type: "modifyHeaders",
+          responseHeaders: [
+            {
+              header: "link",
+              operation: "remove",
+            },
+          ],
+        },
+        condition: {
+          regexFilter: "^https?://",
+          initiatorDomains: [chrome.runtime.id],
+          requestMethods: ["get"],
+          resourceTypes: ["xmlhttprequest"],
+        },
+      },
+    ],
+  });
+  return true;
 }
 
 export function parsePageHeadMetadata(

@@ -8,6 +8,7 @@ import {
 
 describe("page head metadata", () => {
   beforeEach(() => {
+    vi.resetModules();
     vi.unstubAllGlobals();
   });
 
@@ -75,9 +76,13 @@ describe("page head metadata", () => {
 
   it("fetches anonymously and stops at head metadata", async () => {
     const contains = vi.fn().mockResolvedValue(true);
+    const updateSessionRules = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("chrome", {
       runtime: { id: "test-extension" },
       permissions: { contains },
+      declarativeNetRequest: {
+        updateSessionRules,
+      },
     });
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -96,6 +101,23 @@ describe("page head metadata", () => {
     expect(contains).toHaveBeenCalledWith({
       origins: ["https://example.com/*"],
     });
+    expect(updateSessionRules).toHaveBeenCalledWith({
+      removeRuleIds: [9_240_001],
+      addRules: [
+        expect.objectContaining({
+          action: {
+            type: "modifyHeaders",
+            responseHeaders: [{ header: "link", operation: "remove" }],
+          },
+          condition: expect.objectContaining({
+            regexFilter: "^https?://",
+            initiatorDomains: ["test-extension"],
+            requestMethods: ["get"],
+            resourceTypes: ["xmlhttprequest"],
+          }),
+        }),
+      ],
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "https://example.com/path",
       expect.objectContaining({
@@ -107,15 +129,39 @@ describe("page head metadata", () => {
   });
 
   it("does not fetch a page without permission", async () => {
+    const updateSessionRules = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("chrome", {
       runtime: { id: "test-extension" },
       permissions: { contains: vi.fn().mockResolvedValue(false) },
+      declarativeNetRequest: {
+        updateSessionRules,
+      },
     });
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(
       fetchPageHeadMetadata("https://example.com"),
+    ).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not fetch when the preload-header protection cannot be installed", async () => {
+    vi.stubGlobal("chrome", {
+      runtime: { id: "test-extension" },
+      permissions: { contains: vi.fn().mockResolvedValue(true) },
+      declarativeNetRequest: {
+        updateSessionRules: vi.fn().mockRejectedValue(new Error("denied")),
+      },
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { fetchPageHeadMetadata: fetchProtectedMetadata } = await import(
+      "@/services/pageMetadata"
+    );
+    await expect(
+      fetchProtectedMetadata("https://example.com"),
     ).resolves.toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
   });

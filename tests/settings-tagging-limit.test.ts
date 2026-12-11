@@ -352,6 +352,10 @@ describe("AI tagging task limit control", () => {
 
   it("offers an explicit safe decision when cloud upload finds an existing backup", async () => {
     const props = settingsPanelProps();
+    let finishOverwrite!: () => void;
+    const overwriteRequest = new Promise<void>((resolve) => {
+      finishOverwrite = resolve;
+    });
     const conflict = new CloudBackupConflictError({
       localRevision: 0,
       remoteRevision: 3,
@@ -366,7 +370,7 @@ describe("AI tagging task limit control", () => {
     props.onCloudUpload = vi
       .fn()
       .mockRejectedValueOnce(conflict)
-      .mockResolvedValueOnce(undefined);
+      .mockImplementationOnce(() => overwriteRequest);
 
     render(createElement(SettingsPanel, props));
     fireEvent.click(
@@ -385,6 +389,14 @@ describe("AI tagging task limit control", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "用当前数据覆盖云端" }),
     );
+    expect(
+      await screen.findByRole("progressbar", {
+        name: "云端备份操作进度",
+      }),
+    ).toHaveAttribute("aria-valuetext", "正在覆盖云端备份");
+    expect(
+      screen.getByRole("button", { name: "正在覆盖云端…" }),
+    ).toBeDisabled();
     await waitFor(() =>
       expect(props.onCloudUpload).toHaveBeenLastCalledWith(
         DEFAULT_SETTINGS.cloudApiBaseUrl,
@@ -392,9 +404,97 @@ describe("AI tagging task limit control", () => {
         { overwriteRemoteRevision: 3 },
       ),
     );
+    finishOverwrite();
     await waitFor(() =>
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
+    expect(
+      await screen.findByText("云端覆盖完成"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/已加密上传，并替换了你确认的云端版本/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows progress and a final result while restoring from cloud", async () => {
+    const props = settingsPanelProps();
+    let finishRestore!: (value: Awaited<
+      ReturnType<typeof props.onCloudRestore>
+    >) => void;
+    const restoreRequest = new Promise<
+      Awaited<ReturnType<typeof props.onCloudRestore>>
+    >((resolve) => {
+      finishRestore = resolve;
+    });
+    props.cloudState = {
+      revision: 3,
+      remoteRevision: 3,
+      user: { id: "user-1", email: "user@example.com" },
+    };
+    props.onCloudRestore = vi.fn(() => restoreRequest);
+
+    render(
+      createElement(SettingsPanel, {
+        ...props,
+        initialSection: "cloud",
+      }),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "从云端恢复" }),
+    );
+    expect(
+      await screen.findByRole("progressbar", {
+        name: "云端备份操作进度",
+      }),
+    ).toHaveAttribute("aria-valuetext", "正在恢复云端备份");
+    expect(
+      screen.getByRole("button", { name: "正在恢复…" }),
+    ).toBeDisabled();
+
+    finishRestore({
+      matched: 18,
+      unmatched: 2,
+      ambiguous: 1,
+      layout: createPreviewWorkspace(),
+      settings: DEFAULT_SETTINGS,
+    });
+
+    expect(
+      await screen.findByText("云端备份恢复完成"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("已匹配 18 个书签，未匹配 2 个，重复候选 1 个。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("progressbar", { name: "云端备份操作进度" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps a visible failure result when cloud restore fails", async () => {
+    const props = settingsPanelProps();
+    props.cloudState = {
+      revision: 3,
+      remoteRevision: 3,
+      user: { id: "user-1", email: "user@example.com" },
+    };
+    props.onCloudRestore = vi.fn(async () => {
+      throw new Error("恢复密码错误");
+    });
+
+    render(
+      createElement(SettingsPanel, {
+        ...props,
+        initialSection: "cloud",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "从云端恢复" }),
+    );
+
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("云端备份恢复失败");
+    expect(error).toHaveTextContent("恢复密码错误");
   });
 
   it("keeps the production sync endpoint internal in the account UI", async () => {
@@ -485,6 +585,14 @@ describe("AI tagging task limit control", () => {
 
   it("merges the remote backup without immediately uploading again", async () => {
     const props = settingsPanelProps();
+    let finishMerge!: (value: Awaited<
+      ReturnType<typeof props.onCloudRestore>
+    >) => void;
+    const mergeRequest = new Promise<
+      Awaited<ReturnType<typeof props.onCloudRestore>>
+    >((resolve) => {
+      finishMerge = resolve;
+    });
     props.cloudState = {
       revision: 0,
       remoteRevision: 3,
@@ -497,13 +605,7 @@ describe("AI tagging task limit control", () => {
         reason: "missing-baseline",
       });
     });
-    props.onCloudRestore = vi.fn(async () => ({
-      matched: 12,
-      unmatched: 2,
-      ambiguous: 1,
-      layout: createPreviewWorkspace(),
-      settings: DEFAULT_SETTINGS,
-    }));
+    props.onCloudRestore = vi.fn(() => mergeRequest);
 
     render(createElement(SettingsPanel, props));
     fireEvent.click(
@@ -517,9 +619,27 @@ describe("AI tagging task limit control", () => {
     );
 
     await waitFor(() => expect(props.onCloudRestore).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByRole("progressbar", {
+        name: "云端备份操作进度",
+      }),
+    ).toHaveAttribute("aria-valuetext", "正在恢复并合并");
+    expect(
+      screen.getByRole("button", { name: "正在恢复并合并…" }),
+    ).toBeDisabled();
+    finishMerge({
+      matched: 12,
+      unmatched: 2,
+      ambiguous: 1,
+      layout: createPreviewWorkspace(),
+      settings: DEFAULT_SETTINGS,
+    });
     expect(props.onCloudUpload).toHaveBeenCalledTimes(1);
     expect(
       await screen.findByText(/云端备份已合并：匹配 12，未匹配 2/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("恢复并合并完成"),
     ).toBeInTheDocument();
   });
 

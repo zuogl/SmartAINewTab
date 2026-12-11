@@ -5,6 +5,7 @@ import {
   CheckCircle,
   GearSix,
   Info,
+  Layout,
   SquaresFour,
 } from "@phosphor-icons/react";
 import { useState } from "react";
@@ -14,6 +15,7 @@ import type {
   WidgetSize,
 } from "@/domain/types";
 import {
+  computeBalancedWidgetSizes,
   DEFAULT_WIDGET_PREFERENCES,
   MAX_ACTIVE_WIDGETS,
   MIN_ACTIVE_WIDGETS,
@@ -106,20 +108,33 @@ export function WidgetSettings({
         </div>
         <p>
             {localize(
-              "允许 2–8 个。尺寸由每个小部件独立保存，布局会在不同屏幕宽度下自动换行。",
-              "Choose 2–8. Each widget keeps its own size and the grid wraps responsively.",
+              "允许 2–6 个。尺寸由每个小部件独立保存，布局会在不同屏幕宽度下自动换行。",
+              "Choose 2–6. Each widget keeps its own size and the grid wraps responsively.",
             )}
         </p>
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={() => {
-            onChange(normalizeWidgetPreferences(DEFAULT_WIDGET_PREFERENCES));
-            setMessage(t("已恢复默认的 6 个小部件"));
-          }}
-        >
-          {t("恢复默认")}
-        </button>
+        <div className="widget-selection-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              const balanced = computeBalancedWidgetSizes(value.activeIds);
+              onChange({ ...value, sizes: { ...value.sizes, ...balanced } });
+              setMessage(localize("已按当前小部件数量自动均衡排版", "Balanced widget sizes to fill rows cleanly"));
+            }}
+          >
+            <Layout size={15} /> {localize("均衡排版", "Auto-fit")}
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              onChange(normalizeWidgetPreferences(DEFAULT_WIDGET_PREFERENCES));
+              setMessage(t("已恢复默认的 6 个小部件"));
+            }}
+          >
+            {t("恢复默认")}
+          </button>
+        </div>
       </div>
 
       <div className="widget-library-heading">

@@ -50,7 +50,6 @@ import {
 import {
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
-  type WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -63,6 +62,7 @@ import {
   advanceCategoryBoundaryIntent,
   adjacentCategoryId,
   categoryBoundaryDirection,
+  CATEGORY_WHEEL_GESTURE_IDLE_MS,
   type CategoryBoundaryIntentState,
 } from "@/domain/categoryScroll";
 import {
@@ -213,7 +213,14 @@ const workspaceCollisionDetection: CollisionDetection = (args) => {
   const pointerCollisions = pointerWithin(args).filter(
     (collision) => collision.id !== args.active.id,
   );
-  if (pointerCollisions.length === 0) return closestCenter(args);
+  if (pointerCollisions.length === 0) {
+    return closestCenter({
+      ...args,
+      droppableContainers: args.droppableContainers.filter(
+        (container) => container.id !== args.active.id,
+      ),
+    });
+  }
 
   const collisionType = (id: string | number) =>
     args.droppableContainers.find((container) => container.id === id)?.data
@@ -292,7 +299,6 @@ interface CommandUiState {
 
 interface PendingCategoryNavigation {
   categoryId: string;
-  block: ScrollLogicalPosition;
   behavior: ScrollBehavior;
 }
 
@@ -447,6 +453,9 @@ export function App({ runtime }: AppProps) {
   const bookmarkGroupHoverTimerRef = useRef<number | undefined>(undefined);
   const appShellRef = useRef<HTMLElement>(null);
   const categoryViewportRef = useRef<HTMLDivElement>(null);
+  const categoryViewportWheelHandlerRef = useRef<(event: WheelEvent) => void>(
+    () => undefined,
+  );
   const pendingCategoryNavigationRef =
     useRef<PendingCategoryNavigation | undefined>(undefined);
   const categoryWheelUnlockTimerRef = useRef<number | undefined>(undefined);
@@ -462,6 +471,21 @@ export function App({ runtime }: AppProps) {
   useEffect(() => () => {
     searchRequestIdRef.current += 1;
   }, []);
+
+  const armCategoryWheelUnlock = useCallback(() => {
+    if (categoryWheelUnlockTimerRef.current !== undefined) {
+      window.clearTimeout(categoryWheelUnlockTimerRef.current);
+    }
+    categoryWheelUnlockTimerRef.current = window.setTimeout(() => {
+      categoryWheelLockedRef.current = false;
+      categoryWheelUnlockTimerRef.current = undefined;
+    }, CATEGORY_WHEEL_GESTURE_IDLE_MS);
+  }, []);
+
+  const lockCategoryWheelUntilIdle = useCallback(() => {
+    categoryWheelLockedRef.current = true;
+    armCategoryWheelUnlock();
+  }, [armCategoryWheelUnlock]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -485,6 +509,7 @@ export function App({ runtime }: AppProps) {
   const activeCategoryId = activeCategory?.id;
   const showWidgetHome =
     settings.widgets.enabled && workspaceView === "widgets";
+  const workspaceReady = workspace !== undefined;
 
   useEffect(() => {
     if (
@@ -514,6 +539,17 @@ export function App({ runtime }: AppProps) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (!workspaceReady) return;
+    const viewport = categoryViewportRef.current;
+    if (!viewport) return;
+    const handleWheel = (event: WheelEvent) => {
+      categoryViewportWheelHandlerRef.current(event);
+    };
+    viewport.addEventListener("wheel", handleWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", handleWheel);
+  }, [workspaceReady]);
 
   const refreshJobs = useCallback(async () => {
     setJobs(await listJobs());
@@ -786,21 +822,17 @@ export function App({ runtime }: AppProps) {
       return;
     }
     const frame = window.requestAnimationFrame(() => {
+      const viewport = categoryViewportRef.current;
+      if (viewport) viewport.scrollTop = 0;
       findCategorySection(appShellRef.current, categoryId)?.scrollIntoView({
         behavior: pending.behavior,
-        block: pending.block,
+        block: "start",
       });
       pendingCategoryNavigationRef.current = undefined;
-      if (categoryWheelUnlockTimerRef.current !== undefined) {
-        window.clearTimeout(categoryWheelUnlockTimerRef.current);
-      }
-      categoryWheelUnlockTimerRef.current = window.setTimeout(() => {
-        categoryWheelLockedRef.current = false;
-        categoryWheelUnlockTimerRef.current = undefined;
-      }, 260);
+      armCategoryWheelUnlock();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeCategoryId, showWidgetHome]);
+  }, [activeCategoryId, armCategoryWheelUnlock, showWidgetHome]);
 
   useEffect(
     () => () => {
@@ -938,7 +970,6 @@ export function App({ runtime }: AppProps) {
     }
     pendingCategoryNavigationRef.current = {
       categoryId,
-      block: "start",
       behavior: "smooth",
     };
     setWorkspaceView("category");
@@ -949,19 +980,24 @@ export function App({ runtime }: AppProps) {
     }
   }
 
-  function handleCategoryViewportWheel(event: ReactWheelEvent<HTMLElement>) {
-    if (categoryWheelLockedRef.current || event.deltaY === 0) return;
-    const currentWorkspace = workspace;
-    if (!currentWorkspace) return;
+  function handleCategoryViewportWheel(event: WheelEvent) {
+    if (event.deltaY === 0) return;
     const eventTarget = event.target;
     if (
       eventTarget instanceof Element &&
       eventTarget.closest(
-        ".category-rail, .group-detail-overlay, .modal-backdrop, .context-menu",
+        ".category-rail, .group-detail-overlay, .modal-backdrop, .context-menu, .hot-search-list, .hot-platforms",
       )
     ) {
       return;
     }
+    if (categoryWheelLockedRef.current) {
+      event.preventDefault();
+      armCategoryWheelUnlock();
+      return;
+    }
+    const currentWorkspace = workspace;
+    if (!currentWorkspace) return;
     const shell = categoryViewportRef.current;
     if (showWidgetHome) {
       if (event.deltaY < 0 || !shell) return;
@@ -969,10 +1005,9 @@ export function App({ runtime }: AppProps) {
       if (!firstCategoryId) return;
       event.preventDefault();
       categoryBoundaryIntentRef.current = undefined;
-      categoryWheelLockedRef.current = true;
+      lockCategoryWheelUntilIdle();
       pendingCategoryNavigationRef.current = {
         categoryId: firstCategoryId,
-        block: "start",
         behavior: "auto",
       };
       setWorkspaceView("category");
@@ -1007,22 +1042,36 @@ export function App({ runtime }: AppProps) {
     categoryBoundaryIntentRef.current = boundaryIntent.state;
     if (!boundaryIntent.confirmed) return;
     categoryBoundaryIntentRef.current = undefined;
+    const categoryIds = visibleCategories.map((category) => category.id);
     const categoryId = adjacentCategoryId(
-      visibleCategories.map((category) => category.id),
+      categoryIds,
       activeCategoryId,
       direction,
     );
-    if (!categoryId) return;
-    categoryWheelLockedRef.current = true;
+    if (!categoryId) {
+      if (
+        direction === "previous" &&
+        activeCategoryId === categoryIds[0] &&
+        settings.widgets.enabled
+      ) {
+        event.preventDefault();
+        showWidgetsHome();
+        lockCategoryWheelUntilIdle();
+      }
+      return;
+    }
+    event.preventDefault();
+    lockCategoryWheelUntilIdle();
     pendingCategoryNavigationRef.current = {
       categoryId,
-      block: direction === "next" ? "start" : "end",
       behavior: "auto",
     };
     updateWorkspace((next) => {
       next.activeCategoryId = categoryId;
     });
   }
+
+  categoryViewportWheelHandlerRef.current = handleCategoryViewportWheel;
 
   function focusSearchHit(hit: SearchResolution["hits"][number]) {
     if (!hit.categoryId) return;
@@ -1677,13 +1726,14 @@ export function App({ runtime }: AppProps) {
     const activeIsBookmark =
       event.active.data.current?.type === "bookmark" ||
       Boolean(draggedBookmarkRef.current);
+    const activeIsGroup = event.active.data.current?.type === "group";
     const categoryId =
       typeof overData?.categoryId === "string"
         ? overData.categoryId
         : undefined;
     const point = dragEventPoint(event);
     if (
-      !activeIsBookmark ||
+      (!activeIsBookmark && !activeIsGroup) ||
       !event.over ||
       (overData?.type !== "bookmark" && overData?.type !== "group") ||
       !categoryId ||
@@ -1695,11 +1745,40 @@ export function App({ runtime }: AppProps) {
     }
 
     const targetId = String(event.over.id);
+    const previousIntent =
+      bookmarkDropPreviewRef.current?.targetId === targetId &&
+      bookmarkDropPreviewRef.current?.targetType === overData.type
+        ? bookmarkDropPreviewRef.current.intent
+        : undefined;
+
+    if (activeIsGroup) {
+      clearBookmarkGroupHover();
+      const targetGroupId =
+        overData.type === "group"
+          ? targetId
+          : typeof overData.groupId === "string"
+            ? overData.groupId
+            : undefined;
+      const intent = resolveBookmarkDropIntent(event.over.rect, point, {
+        canCreateGroup: false,
+      });
+      const next: BookmarkDropPreview = {
+        targetId,
+        targetType: overData.type,
+        categoryId,
+        groupId: targetGroupId,
+        intent,
+      };
+      applyBookmarkDropPreview(next);
+      return next;
+    }
+
     if (overData.type === "group") {
       clearBookmarkGroupHover();
       const intent = resolveBookmarkDropIntent(event.over.rect, point, {
         canCreateGroup: true,
         centerHoverMs: BOOKMARK_GROUP_DWELL_MS,
+        previousIntent,
       });
       const next: BookmarkDropPreview = {
         targetId,
@@ -1718,10 +1797,11 @@ export function App({ runtime }: AppProps) {
     const canCreateGroup =
       !groupId && hasPointerCoordinates(event.activatorEvent);
     const insideGroupCenter =
-      canCreateGroup && isBookmarkGroupCenter(event.over.rect, point);
+      canCreateGroup &&
+      isBookmarkGroupCenter(event.over.rect, point, previousIntent);
     const now = Date.now();
 
-    if (insideGroupCenter) {
+    if (insideGroupCenter && BOOKMARK_GROUP_DWELL_MS > 0) {
       const hover = bookmarkGroupHoverRef.current;
       if (!hover || hover.bookmarkId !== bookmarkId) {
         clearBookmarkGroupHover();
@@ -1752,9 +1832,12 @@ export function App({ runtime }: AppProps) {
     const intent = resolveBookmarkDropIntent(event.over.rect, point, {
       canCreateGroup,
       centerHoverMs:
-        insideGroupCenter && hover?.bookmarkId === bookmarkId
-          ? now - hover.startedAt
-          : 0,
+        BOOKMARK_GROUP_DWELL_MS === 0
+          ? 0
+          : insideGroupCenter && hover?.bookmarkId === bookmarkId
+            ? now - hover.startedAt
+            : 0,
+      previousIntent,
     });
     const next: BookmarkDropPreview = {
       targetId: bookmarkId,
@@ -1859,12 +1942,19 @@ export function App({ runtime }: AppProps) {
           targetCategoryId = String(event.over!.id);
         }
         if (!targetCategoryId) return;
+        const dropPosition =
+          finalDropPreview &&
+          finalDropPreview.targetId === String(event.over!.id) &&
+          finalDropPreview.intent !== "group"
+            ? finalDropPreview.intent
+            : undefined;
         moveGroupInWorkspace(
           next,
           String(event.active.id),
           String(activeData.categoryId),
           String(targetCategoryId),
           overRootItemId ? String(overRootItemId) : undefined,
+          dropPosition,
         );
       });
       return;
@@ -2138,7 +2228,7 @@ export function App({ runtime }: AppProps) {
   return (
     <I18nProvider language={settings.language}>
     <main
-      className="app-shell"
+      className={`app-shell${settings.screenDisplay.showTime ? " has-home-time" : ""}`}
       ref={appShellRef}
       onContextMenu={(event) => event.preventDefault()}
     >
@@ -2347,7 +2437,6 @@ export function App({ runtime }: AppProps) {
         <div
           className="workspace-scroll-region"
           ref={categoryViewportRef}
-          onWheel={handleCategoryViewportWheel}
           aria-label={t("首页内容滚动区域")}
         >
           {faviconProgress && faviconProgress.total > 0 && (
@@ -2398,6 +2487,8 @@ export function App({ runtime }: AppProps) {
                 <CategoryWorkspace
                   category={activeCategory}
                   dropPreview={bookmarkDropPreview}
+                  draggingBookmark={draggedBookmark}
+                  suppressSortTransform={Boolean(draggedBookmark || draggedGroup)}
                   bookmarkMap={bookmarkMap}
                   runtime={runtime}
                   highlightIds={highlightIds}
@@ -3011,6 +3102,8 @@ function SortableCategory({
 interface CategoryWorkspaceProps {
   category: BookmarkCategory;
   dropPreview?: BookmarkDropPreview;
+  draggingBookmark?: BookmarkRecord;
+  suppressSortTransform?: boolean;
   bookmarkMap: Map<string, BookmarkRecord>;
   runtime: AppRuntime;
   highlightIds: string[];
@@ -3030,6 +3123,8 @@ interface CategoryWorkspaceProps {
 function CategoryWorkspace({
   category,
   dropPreview,
+  draggingBookmark,
+  suppressSortTransform = false,
   bookmarkMap,
   runtime,
   highlightIds,
@@ -3067,6 +3162,7 @@ function CategoryWorkspace({
                   categoryId={category.id}
                   bookmarkMap={bookmarkMap}
                   runtime={runtime}
+                  suppressSortTransform={suppressSortTransform}
                   dropIntent={
                     dropPreview?.targetType === "group" &&
                     dropPreview.targetId === group.id
@@ -3082,15 +3178,24 @@ function CategoryWorkspace({
             }
             const bookmark = bookmarkMap.get(itemId);
             if (!bookmark) return null;
+            const bookmarkDropIntent =
+              dropPreview?.targetType === "bookmark" &&
+              dropPreview.targetId === bookmark.id
+                ? dropPreview.intent
+                : undefined;
             return (
               <SortableBookmark
                 key={bookmark.id}
                 bookmark={bookmark}
                 categoryId={category.id}
-                dropIntent={
-                  dropPreview?.targetType === "bookmark" &&
-                  dropPreview.targetId === bookmark.id
-                    ? dropPreview.intent
+                suppressSortTransform={suppressSortTransform}
+                dropIntent={bookmarkDropIntent}
+                mergingBookmark={
+                  bookmarkDropIntent === "group" ? draggingBookmark : undefined
+                }
+                mergingFavicon={
+                  bookmarkDropIntent === "group" && draggingBookmark
+                    ? runtime.faviconUrl(draggingBookmark)
                     : undefined
                 }
                 favicon={runtime.faviconUrl(bookmark)}
@@ -3121,6 +3226,7 @@ interface SortableGroupProps {
   categoryId: string;
   bookmarkMap: Map<string, BookmarkRecord>;
   runtime: AppRuntime;
+  suppressSortTransform?: boolean;
   dropIntent?: BookmarkDropIntent;
   onOpen(): void;
   onAdd(): void;
@@ -3133,12 +3239,14 @@ function SortableGroup({
   categoryId,
   bookmarkMap,
   runtime,
+  suppressSortTransform = false,
   dropIntent,
   onOpen,
   onAdd,
   onEditGroup,
   onDeleteGroup,
 }: SortableGroupProps) {
+  const { t } = useI18n();
   const {
     attributes,
     listeners,
@@ -3189,7 +3297,11 @@ function SortableGroup({
   return (
     <article
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      style={
+        suppressSortTransform
+          ? undefined
+          : { transform: CSS.Transform.toString(transform), transition }
+      }
       className={`group-tile-wrap${isDragging ? " dragging" : ""}${isOver ? " drop-active" : ""}${dropIntent ? ` drop-${dropIntent}` : ""}`}
       aria-label={`${group.title}分组`}
       data-group-id={group.id}
@@ -3224,6 +3336,9 @@ function SortableGroup({
           <span className="group-count">{items.length}</span>
         </span>
         <span className="bookmark-title">{group.title}</span>
+        {dropIntent === "group" && (
+          <span className="bookmark-drop-hint">{t("松开放入分组")}</span>
+        )}
       </button>
       <button
         ref={menuButtonRef}
@@ -3365,6 +3480,7 @@ function GroupDetailOverlay({
                 bookmark={bookmark}
                 categoryId={category.id}
                 groupId={group.id}
+                suppressSortTransform={Boolean(draggingBookmark)}
                 dropIntent={
                   dropPreview?.targetType === "bookmark" &&
                   dropPreview.targetId === bookmark.id
@@ -3459,7 +3575,10 @@ interface SortableBookmarkProps {
   bookmark: BookmarkRecord;
   categoryId: string;
   groupId?: string;
+  suppressSortTransform?: boolean;
   dropIntent?: BookmarkDropIntent;
+  mergingBookmark?: BookmarkRecord;
+  mergingFavicon?: string;
   favicon?: string;
   highlighted: boolean;
   onOpen(bookmark: BookmarkRecord, newTab: boolean): void;
@@ -3473,7 +3592,10 @@ function SortableBookmark({
   bookmark,
   categoryId,
   groupId,
+  suppressSortTransform = false,
   dropIntent,
+  mergingBookmark,
+  mergingFavicon,
   favicon,
   highlighted,
   onOpen,
@@ -3493,7 +3615,11 @@ function SortableBookmark({
   return (
     <button
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      style={
+        suppressSortTransform
+          ? undefined
+          : { transform: CSS.Transform.toString(transform), transition }
+      }
       className={`bookmark-tile${highlighted ? " highlighted" : ""}${isDragging ? " dragging" : ""}${dropIntent ? ` drop-${dropIntent}` : ""}`}
       data-bookmark-id={bookmark.id}
       onClick={(event) =>
@@ -3507,7 +3633,14 @@ function SortableBookmark({
       {...attributes}
       {...listeners}
     >
-      <BookmarkIcon bookmark={bookmark} source={favicon} />
+      {dropIntent === "group" && mergingBookmark ? (
+        <span className="bookmark-folder-preview" aria-hidden="true">
+          <BookmarkIcon bookmark={bookmark} source={favicon} />
+          <BookmarkIcon bookmark={mergingBookmark} source={mergingFavicon} />
+        </span>
+      ) : (
+        <BookmarkIcon bookmark={bookmark} source={favicon} />
+      )}
       <span className="bookmark-title">{bookmark.title}</span>
       {dropIntent === "group" && (
         <span className="bookmark-drop-hint">{t("松开创建分组")}</span>

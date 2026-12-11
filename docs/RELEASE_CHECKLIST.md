@@ -35,10 +35,12 @@
 
 ## 4. Chrome Web Store
 
-- [x] 正式版本与开发构建号已拆分；本地发布不再改写 Chrome Web Store 三段版本。
+- [x] 正式版本与开发构建号已拆分；本地发布只递增 `dev.x`，商店生产包才将三段版本
+      自动递增 `+0.0.1`，失败时回滚版本文件。
 - [x] 日常开发 ID 与生产 ID 验收入口、目录和校验相互隔离。
 - [x] 生成不含开发 `key` 的生产 zip，并核对版本高于已发布版本。
-- [x] manifest 中只有 `bookmarks`、`storage`、`alarms`、`favicon`、`identity`，网站
+- [x] manifest 中只有 `bookmarks`、`storage`、`alarms`、`favicon`、`identity`、
+      `declarativeNetRequestWithHostAccess`，网站
       访问只出现在 `optional_host_permissions`。
 - [x] 准备至少 1 张、最多 5 张 1280×800 实际产品截图，及 440×280 小型宣传图。
 - [x] 准备 128×128 商店图标，并核对 16/32/48/128 扩展图标清晰度。

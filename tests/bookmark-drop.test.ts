@@ -7,7 +7,7 @@ import {
 const rect = { left: 0, top: 0, width: 120, height: 120 };
 
 describe("bookmark drop intent", () => {
-  it("uses the target sides for immediate before/after sorting", () => {
+  it("uses the outer side corridors for unambiguous before/after sorting", () => {
     expect(
       resolveBookmarkDropIntent(rect, { x: 18, y: 40 }, {
         canCreateGroup: true,
@@ -20,22 +20,48 @@ describe("bookmark drop intent", () => {
         centerHoverMs: 2_000,
       }),
     ).toBe("after");
+    // Dragging below the icon face across the title row falls back to reorder.
+    expect(
+      resolveBookmarkDropIntent(rect, { x: 60, y: 108 }, {
+        canCreateGroup: true,
+      }),
+    ).toBe("after");
   });
 
-  it("requires a deliberate center dwell before creating a group", () => {
+  it("activates group creation immediately on the icon center and stabilizes with spatial hysteresis", () => {
+    expect(BOOKMARK_GROUP_DWELL_MS).toBe(0);
     const center = { x: 60, y: 39 };
     expect(
       resolveBookmarkDropIntent(rect, center, {
         canCreateGroup: true,
-        centerHoverMs: BOOKMARK_GROUP_DWELL_MS - 1,
+        centerHoverMs: 0,
+      }),
+    ).toBe("group");
+
+    // Near the outer boundary of the icon face: entering from outside stays reorder,
+    // while already-active group intent holds steady to prevent release jitter.
+    const boundaryPoint = { x: 91, y: 39 };
+    expect(
+      resolveBookmarkDropIntent(rect, boundaryPoint, {
+        canCreateGroup: true,
+        previousIntent: "after",
       }),
     ).toBe("after");
     expect(
-      resolveBookmarkDropIntent(rect, center, {
+      resolveBookmarkDropIntent(rect, boundaryPoint, {
         canCreateGroup: true,
-        centerHoverMs: BOOKMARK_GROUP_DWELL_MS,
+        previousIntent: "group",
       }),
     ).toBe("group");
+
+    // Explicit custom dwell threshold remains honored when specified.
+    expect(
+      resolveBookmarkDropIntent(rect, center, {
+        canCreateGroup: true,
+        centerHoverMs: 100,
+        groupDwellMs: 300,
+      }),
+    ).toBe("after");
   });
 
   it("never creates nested groups for bookmarks already inside a group", () => {
@@ -45,5 +71,11 @@ describe("bookmark drop intent", () => {
         centerHoverMs: 5_000,
       }),
     ).toBe("after");
+    expect(
+      resolveBookmarkDropIntent(rect, { x: 55, y: 39 }, {
+        canCreateGroup: false,
+        previousIntent: "group",
+      }),
+    ).toBe("before");
   });
 });

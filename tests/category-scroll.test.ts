@@ -53,7 +53,7 @@ describe("single-category boundary scrolling", () => {
     expect(adjacentCategoryId(categoryIds, "missing", "next")).toBeUndefined();
   });
 
-  it("requires a separate confirmed gesture after reaching a boundary", () => {
+  it("crosses a boundary after enough continuous overflow scrolling", () => {
     const first = advanceCategoryBoundaryIntent(
       undefined,
       "next",
@@ -61,25 +61,31 @@ describe("single-category boundary scrolling", () => {
       1_000,
     );
     expect(first.confirmed).toBe(false);
-    expect(first.state.phase).toBe("waiting");
+    expect(first.state).toMatchObject({
+      accumulatedDelta: 120,
+      eventCount: 1,
+    });
 
-    const inertia = advanceCategoryBoundaryIntent(
+    const continued = advanceCategoryBoundaryIntent(
       first.state,
       "next",
       90,
       1_050,
     );
-    expect(inertia.confirmed).toBe(false);
-    expect(inertia.state.phase).toBe("waiting");
+    expect(continued.confirmed).toBe(false);
+    expect(continued.state).toMatchObject({
+      accumulatedDelta: 210,
+      eventCount: 2,
+    });
 
-    const secondGesture = advanceCategoryBoundaryIntent(
-      inertia.state,
+    const confirmed = advanceCategoryBoundaryIntent(
+      continued.state,
       "next",
-      120,
-      1_250,
+      40,
+      1_100,
     );
-    expect(secondGesture.confirmed).toBe(true);
-    expect(secondGesture.state.phase).toBe("confirming");
+    expect(confirmed.confirmed).toBe(true);
+    expect(confirmed.state.accumulatedDelta).toBe(250);
   });
 
   it("resets boundary confirmation when the scroll direction changes", () => {
@@ -99,8 +105,29 @@ describe("single-category boundary scrolling", () => {
     expect(reversed.confirmed).toBe(false);
     expect(reversed.state).toMatchObject({
       direction: "previous",
-      phase: "waiting",
-      accumulatedDelta: 0,
+      accumulatedDelta: 120,
+      eventCount: 1,
+    });
+  });
+
+  it("starts a fresh overflow intent after a long pause", () => {
+    const first = advanceCategoryBoundaryIntent(
+      undefined,
+      "next",
+      180,
+      1_000,
+    );
+    const restarted = advanceCategoryBoundaryIntent(
+      first.state,
+      "next",
+      180,
+      2_300,
+    );
+
+    expect(restarted.confirmed).toBe(false);
+    expect(restarted.state).toMatchObject({
+      accumulatedDelta: 180,
+      eventCount: 1,
     });
   });
 });
